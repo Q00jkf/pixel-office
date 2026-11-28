@@ -2,8 +2,9 @@
 
 用法：
   python codex_office.py hook <事件>   hooks/hooks.json 呼叫：寫狀態檔、最後一則回覆、收信
-  python codex_office.py send <收件者> <訊息> [--from <寄件者>]
-                                      給 Claude session 用：codex queue 送進那個 Codex（閒置也會馬上回）；不能用時退回收件夾，下次使用者送出訊息時塞進那一輪
+  python codex_office.py send [--from <寄件者>] <收件者> <訊息>
+                                      Claude 端 0.64.3 起由外掛的 office_send 工具代跑（不叫模型用 Bash 跑：知識庫外掛的守門會誤擋）；
+                                      沒有 office_send 工具時才手動跑。只認第一個 --from，所以選項放最前面，訊息就算是「--from …」也只是訊息。codex queue 送進那個 Codex（閒置也會馬上回）；不能用時退回收件夾，下次使用者送出訊息時塞進那一輪
   python codex_office.py mcp          .mcp.json 呼叫：stdio MCP server（office_profile／office_roster／office_send），Codex 主動傳話給 Claude 用
   python codex_office.py watch        背景看守：Codex 程式還在就續心跳，結束就標離開
   python codex_office.py install      印出安裝指令（不替使用者改 Codex 設定）

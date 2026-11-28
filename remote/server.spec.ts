@@ -1,14 +1,22 @@
 ﻿// bun test remote（叫 .spec.ts：claude plugin test 會載入所有 .test.ts，而這是本機伺服器、不是 mod）
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 
 import { layout } from '../hooks/scene'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { _setGatePatch } from './server'
+import { _resetStore, _setConfigPatch, _setGatePatch, _setKeySource, _setRosterTtl } from './server'
 // 這支測的是各端點本身，不是身分：當成 PO_DEV 測試埠（端點驗證另在 gate.spec.ts）
 const TK = 'a1'.repeat(32) // 測試用的本機金鑰（寫入要帶；PO_DEV 只放行讀）
-_setGatePatch({ dev: true, key: TK, anyHost: true, log: join(tmpdir(), `po-spec-access-${process.pid}.jsonl`) }) // 網址用 127.0.0.1（沒埠號）等：Host 檢查另在 gate.spec.ts
+const GATE = { dev: true, key: TK, anyHost: true, log: join(tmpdir(), `po-spec-access-${process.pid}.jsonl`) } // 網址用 127.0.0.1（沒埠號）等：Host 檢查另在 gate.spec.ts
+_setGatePatch(GATE)
+// 每條測試後回到同一個起點（0.64.0，主管派工）：測試中途失敗也不會把 configDirs、金鑰來源、名冊快取（0.63.60 的 1 秒快取）留給下一條
+afterEach(() => {
+  _setGatePatch(GATE)
+  _setConfigPatch(undefined)
+  _setKeySource(undefined)
+  _setRosterTtl(1000) // 預設值，同時清掉快取：上一條寫的狀態檔不會被下一條的 /state.json 當成舊的
+})
 import { VENDOR, allowed, b64Photo, mapLimit, shownName, deskRowsNeeded, isHeic, phoneRows, photoLine, photoSentText, readCapped, sameOrigin, savePhoto, sceneSvg, sendPhoto } from './server'
 
 test('requests through Cloudflare need the Access email of the owner; local requests pass', () => {
@@ -61,7 +69,7 @@ test('photos: only JPEG/HEIC up to 8 MB, only to a session that is online; nothi
   expect(await err('x', 'a'.repeat(3001), jpg(10))).toContain('太長')
   expect(await err('no-such-session', 'hi', jpg(10))).toBe('這位已經不在線')
   const page = readFileSync(join(import.meta.dir, 'page.html'), 'utf8')
-  expect(page).toContain("fetch('/upload'") // 客製伺服器把 / 開頭的路徑換成相對路徑
+  expect(page).toContain("post('/upload'") // 0.65.1 圖文一起送：跟其他動作一樣走 post（客製伺服器把 / 開頭的路徑換成相對路徑）
 })
 
 test('Codex photos (2026-11-25): HEIC is accepted; Codex is asked to use view_image and to say so if it cannot open it', async () => {
@@ -81,6 +89,107 @@ test('Codex photos (2026-11-25): HEIC is accepted; Codex is asked to use view_im
 })
 
 import { demoRoster, recipientId, sayToTable } from './server'
+import { b64Photos, photosBad, photosMsg, savePhotos, sendPhotos, PHOTOS_MAX, type PhotoDeps } from './server'
+
+// ---------- 0.65.1 多張圖（顧問裁示「更新」段） ----------
+const jpgN = (n: number, fill = 1) => { const b = new Uint8Array(n).fill(fill); b.set([0xff, 0xd8, 0xff]); return b }
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+test('multi photos: data is a string (old page, one photo) or an array of 1-4 (new page); bad items or more than 4 are refused', () => {
+  expect(b64Photos(b64(jpgN(10)))!.length).toBe(1) // 舊格式照常
+  expect((b64Photos([b64(jpgN(10)), b64(jpgN(20)), b64(jpgN(30))]) as Uint8Array[]).map(x => x.length)).toEqual([10, 20, 30])
+  expect(b64Photos(Array(PHOTOS_MAX + 1).fill(b64(jpgN(10))))).toBe('many')
+  expect(b64Photos([b64(jpgN(10)), 'not base64!'])).toBeUndefined()
+  expect(b64Photos([])).toBeUndefined()
+  expect(b64Photos(42)).toBeUndefined()
+  expect(photosBad([jpgN(5 * 1024 * 1024), jpgN(4 * 1024 * 1024)], '')).toBe('圖太多或太大，請減少（全部加起來最多 8 MB）') // 總大小不放寬
+  expect(photosBad([jpgN(10), new Uint8Array([0x89, 0x50, 0x4e, 0x47])], '')).toBe('第 2 張：只收 JPEG 或 HEIC 照片')
+  expect(photosBad(Array(5).fill(jpgN(10)), '')).toBe('一次最多 4 張')
+})
+
+function photoTestDeps(kind: string | undefined, o: { failAt?: number } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'po-photos-'))
+  const saved: { base: string; heic: boolean; forCodex: boolean }[] = [], delivered: string[] = []
+  let n = 0
+  const dep: PhotoDeps = {
+    who: () => ({ kind }),
+    base: () => join(dir, 'p'),
+    save: async (img, heic, forCodex, base) => {
+      n++
+      saved.push({ base, heic, forCodex })
+      if (o.failAt === n) return { err: '讀不出這張照片（檔案可能壞了）' }
+      writeFileSync(`${base}.jpg`, img); return { path: `${base}.jpg` }
+    },
+    deliver: async (_id, text) => { delivered.push(text); return { state: 'sent' } },
+  }
+  return { dir, dep, saved, delivered }
+}
+
+test('multi photos: saved one by one (-1..-3), sent as ONE message with the text first and one open line per photo', async () => {
+  const f = photoTestDeps(undefined)
+  try {
+    const d = await sendPhotos('s1', '看這三張', [jpgN(10), jpgN(20), jpgN(30)], 0, f.dep)
+    expect(d.state).toBe('sent')
+    expect(f.saved.map(s => s.base)).toEqual([1, 2, 3].map(i => join(f.dir, `p-${i}`)))
+    expect(f.delivered).toHaveLength(1)
+    const lines = f.delivered[0].split('\n')
+    expect(lines[0]).toBe('看這三張')
+    expect(lines.slice(1)).toEqual([1, 2, 3].map(i => `（手機傳來一張圖片：${join(f.dir, `p-${i}.jpg`)}，請用 Read 打開來看）`))
+    expect(readdirSync(f.dir).sort()).toEqual(['p-1.jpg', 'p-2.jpg', 'p-3.jpg'])
+    // 一張：檔名照舊（沒有 -1）
+    const g = photoTestDeps(undefined)
+    try { await sendPhotos('s1', '', [jpgN(10)], 0, g.dep); expect(g.saved.map(s => s.base)).toEqual([join(g.dir, 'p')]) } finally { rmSync(g.dir, { recursive: true, force: true }) }
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+})
+
+test('multi photos: the 3rd photo fails → nothing is sent and the photos already saved are deleted', async () => {
+  const f = photoTestDeps(undefined, { failAt: 3 })
+  try {
+    const d = await sendPhotos('s1', 'hi', [jpgN(10), jpgN(20), jpgN(30), jpgN(40)], 0, f.dep)
+    expect(d.state).toBe('failed')
+    expect(d.text).toBe('第 3 張沒處理好，整則沒送出：讀不出這張照片（檔案可能壞了）')
+    expect(f.delivered).toHaveLength(0)
+    expect(f.saved).toHaveLength(3) // 第 4 張不用再存
+    expect(readdirSync(f.dir)).toEqual([]) // 沒有留下殘檔
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+})
+
+test('multi photos: the real message (text + every open line) must fit 4000 characters, checked before anything is saved', async () => {
+  const f = photoTestDeps(undefined)
+  f.dep.base = () => join(f.dir, 'x'.repeat(200)) // 很長的路徑：4 行開圖指示＋3000 字超過 4000
+  try {
+    const d = await sendPhotos('s1', 'a'.repeat(3000), [jpgN(10), jpgN(10), jpgN(10), jpgN(10)], 0, f.dep)
+    expect(d).toEqual({ state: 'failed', text: '附照片時文字太長' })
+    expect(f.saved).toHaveLength(0)
+    expect(photosMsg(undefined, 'a'.repeat(3000), Array(4).fill(join(f.dir, 'x'.repeat(200)) + '.jpg')).length).toBeGreaterThan(4000)
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+})
+
+test('multi photos to Codex: every photo is saved with forCodex (HEIC → JPEG, long side 1600) and each gets a view_image line', async () => {
+  const heic = () => { const b = new Uint8Array(32); b.set([0, 0, 0, 0x18]); b.set([...'ftypheic\0\0\0\0'].map(c => c.charCodeAt(0)), 4); return b }
+  const f = photoTestDeps('codex')
+  try {
+    expect((await sendPhotos('cx', '', [heic(), heic(), jpgN(10)], 0, f.dep)).state).toBe('sent')
+    expect(f.saved.map(s => [s.heic, s.forCodex])).toEqual([[true, true], [true, true], [false, true]])
+    expect(f.delivered[0].split('\n').every(l => l.includes('view_image'))).toBe(true)
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+  // 真的 savePhoto：給 Codex 的 HEIC 交給 sips 轉成 JPEG（這台沒有 sips 時回錯誤，不會原樣存 HEIC）
+  const g = photoTestDeps('codex'); g.dep.save = (await import('./server')).savePhoto
+  try {
+    const d = await savePhotos([heic(), heic()], true, join(g.dir, 'h'))
+    expect(d.paths ?? []).toEqual([]) // 假 HEIC 轉不成：整則失敗
+    expect(d.err).toContain('第 1 張沒處理好')
+    expect(readdirSync(g.dir).filter(n => n.endsWith('.heic') || n.endsWith('.jpg'))).toEqual([])
+  } finally { rmSync(g.dir, { recursive: true, force: true }) }
+})
+
+test('say to a whole table with several photos (demo): reports the number; more than 4 or 9 MB in total is refused', async () => {
+  const j = demoRoster(12, 0), t: any = j.tables[0]
+  const r = await sayToTable(t.id, '', 12, 0, [jpgN(10), jpgN(10)])
+  expect(r.ok).toBe(true)
+  expect(r.text).toContain('2 張照片')
+  expect((await sayToTable(t.id, '', 12, 0, Array(5).fill(jpgN(10)))).text).toBe('一次最多 4 張')
+  expect((await sayToTable(t.id, '', 12, 0, [jpgN(5 * 1024 * 1024), jpgN(4 * 1024 * 1024)])).ok).toBe(false)
+})
 
 test('state.json tables carry the at-a-glance status and the member list', () => {
   const j = demoRoster(12, 0)
@@ -231,6 +340,7 @@ import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 
 test('hire with role and seat: new table for a manager, staff into a table, guards for full tables and staff opening tables', () => {
+  _resetStore() // 從乾淨的座位表開始（0.64.1：不受別的檔先讀過的 store 影響）
   const port = '8797', prev = process.env.PO_PORT
   process.env.PO_PORT = port
   const file = join(homedir(), '.claude', 'pixel-office', `office-${port}.json`)
@@ -350,11 +460,16 @@ test('a whole-table shift is saved without a fixed member list and runs against 
     hireAt({ name: '排班主', role: 'manager', seat: 'new' }, 0, () => ({ ok: true, text: 'ok', sid: 'fk-shift' }) as any)
     const t = JSON.parse(readFileSync(join(base, `office-${port}.json`), 'utf8')).tables.at(-1)
     const post = async (b: object) => (await handle(new Request('http://127.0.0.1/schedule', { method: 'POST', headers: { 'x-po-key': TK, 'content-type': 'application/json' }, body: JSON.stringify(b) }))).json()
-    expect((await post({ op: 'add', table: t.id, action: 'meet', time: '09:00', days: 'weekly', dow: 1, text: '' })).ok).toBe(false)
-    const r = await post({ op: 'add', table: t.id, action: 'meet', time: '09:00', days: 'weekly', dow: 1, text: '本週計畫' })
+    // 開會拿掉（2026-11-27，顧問裁示附加條件 5）：新增 meet 回錯誤（200＋ok:false，不是 500），不存
+    const meetRes = await handle(new Request('http://127.0.0.1/schedule', { method: 'POST', headers: { 'x-po-key': TK, 'content-type': 'application/json' }, body: JSON.stringify({ op: 'add', table: t.id, action: 'meet', time: '09:00', days: 'weekly', dow: 1, text: '本週計畫' }) }))
+    expect(meetRes.status).toBe(200)
+    expect(await meetRes.json()).toEqual({ ok: false, text: '開會功能已拿掉，整桌排班只能選「各自回報」' })
+    expect(shifts().some(x => x.table === t.id)).toBe(false)
+    expect((await post({ op: 'add', table: t.id, action: 'report', time: '09:00', days: 'weekly', dow: 1, text: '' })).ok).toBe(false)
+    const r = await post({ op: 'add', table: t.id, action: 'report', time: '09:00', days: 'weekly', dow: 1, text: '回報進度' })
     expect(r.text).toContain('每週一 09:00')
     const x = shifts().at(-1)!
-    expect(x).toMatchObject({ table: t.id, action: 'meet', days: 'weekly', dow: 1, text: '本週計畫' })
+    expect(x).toMatchObject({ table: t.id, action: 'report', days: 'weekly', dow: 1, text: '回報進度' })
     expect(x.who.id).toBe(`table:${t.id}`) // 不存成員名單
     const run = await post({ op: 'run', sid: x.sid })
     expect(run.text).toContain('這桌現在沒有人') // 假的主管沒上線：沒有人可送
@@ -377,6 +492,7 @@ test('status words shown to people are Chinese (state.json modeText, shared-note
 import { addDirArgs } from './hr'
 import { notesDir } from './server'
 test('0.62.16: hires onto a table get --add-dir for the table collab folder (no read-outside prompts)', () => {
+  _resetStore() // 從乾淨的座位表開始（0.64.1：不受別的檔先讀過的 store 影響）
   const port = '8796', prev = process.env.PO_PORT
   process.env.PO_PORT = port
   const file = join(homedir(), '.claude', 'pixel-office', `office-${port}.json`)
@@ -405,6 +521,7 @@ test('0.62.16: hires onto a table get --add-dir for the table collab folder (no 
 
 import { unseat } from './server'
 test('0.62.17: new tables keep notes under pixel-office, staff hired before the boss arrives still report to him, firing frees the seat', () => {
+  _resetStore() // 從乾淨的座位表開始（0.64.1：不受別的檔先讀過的 store 影響）
   const port = '8795', prev = process.env.PO_PORT
   process.env.PO_PORT = port
   const file = join(homedir(), '.claude', 'pixel-office', `office-${port}.json`)
@@ -735,11 +852,17 @@ test('0.63.15 審查第 9 項：fork 出來的 Codex 紀錄（…_<thread>.jsonl
   expect(codexTranscript('t9fork', home)).toContain('_t9fork.jsonl')
 })
 
-test('0.63.16 審查第 14 項：agy 一律不能操作、有理由；Codex 不在線＝unknown', async () => {
-  const { agyCap, codexCap } = await import('./hr')
-  expect(agyCap.src).toBe('other')
-  expect(Object.values(agyCap.can).every(v => v === false)).toBe(true)
-  expect(agyCap.why?.all).toBeTruthy()
+test('0.63.16 審查第 14 項＋0.65.0：agy 只有開在 tmux 的能打斷、解雇；Gemini App、一般終端機、不在線的都不能、有理由；Codex 不在線＝unknown', async () => {
+  const { agyCap, agyCapOf, codexCap } = await import('./hr')
+  const none = (c: { can: Record<string, boolean | undefined> }) => Object.values(c.can).every(v => v === false)
+  const gone = agyCap('agy-00000000-nope')
+  expect(gone.src).toBe('other'); expect(none(gone)).toBe(true); expect(gone.why?.all).toBeTruthy()
+  const app = agyCapOf({ pid: 1, cid: 'x', surface: 'app' })
+  expect(app.src).toBe('app'); expect(none(app)).toBe(true); expect(app.why?.all).toBe('在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到')
+  const term = agyCapOf({ pid: 1, cid: 'x', surface: 'cli' })
+  expect(term.src).toBe('terminal'); expect(none(term)).toBe(true); expect(term.why?.all).toContain('只能傳話')
+  const tm = agyCapOf({ pid: 1, cid: 'x', surface: 'cli', pane: '%3', tmuxSession: 'po-agp-12345678' })
+  expect(tm.src).toBe('tmux'); expect(tm.can).toEqual({ model: false, effort: false, perm: false, key: true, fire: true })
   expect(codexCap('codex-00000000-nope').src).toBe('unknown')
 })
 
@@ -950,7 +1073,7 @@ test('0.63.27 快驗第 2 項：取樣正好隔 3 分鐘也從零算；伺服器
 
 test('0.63.28 /status 折行與額外資料夾：Workspace [資料夾] (Approve for me) 跨行也認得', async () => {
   const { parseCodexStatus } = await import('./hr')
-  const real = '  Model:               GPT-6-Luna (reasoning medium, summaries auto)\n  Directory:           ~/Documents/projects/我的知\n                       識庫\n  Permissions:         Workspace [/Users/me/.claude/pixel-office/\n                       checkpoints] (Approve for me)\n  Agents.md:           AGENTS.md'
+  const real = '  Model:               GPT-6-Luna (reasoning medium, summaries auto)\n  Directory:           ~/work/demo知\n                       識庫\n  Permissions:         Workspace [/Users/me/.claude/pixel-office/\n                       checkpoints] (Approve for me)\n  Agents.md:           AGENTS.md'
   expect(parseCodexStatus(real)).toEqual({ model: 'GPT-6-Luna', effort: 'medium', perm: 'auto' })
   expect(parseCodexStatus('Permissions:         Workspace [/a, /b] (Ask for approval)').perm).toBe('default')
 })
@@ -1290,7 +1413,7 @@ test('hire orders (orders/cxp-*.json): live for 24 hours without asking tmux; th
 test('tmux session list: one list-sessions for everyone; only an answering server (exit 0) is a list; cannot-connect (socket removed, no server), timeout, other errors or a spawn that throws = unknown', () => {
   const calls: string[][] = []
   const run = (code: number | null, out = '', err = '') => (...a: string[]) => (calls.push(a), { exitCode: code, stdout: Buffer.from(out), stderr: Buffer.from(err) })
-  const ok = tmuxSessionList(run(0, 'po-cxp-11111111\nrc-main\n'))
+  const ok = tmuxSessionList(run(0, 'po-cxp-11111111\nrc-boss\n'))
   expect(calls[0]).toEqual(['list-sessions', '-F', '#{session_name}'])
   expect([sessionState(ok, 'po-cxp-11111111'), sessionState(ok, 'po-cxp-22222222'), sessionState(ok, 'po-cxp-1111111')]).toEqual(['alive', 'gone', 'gone']) // 名稱完全比對
   expect(sessionState(tmuxSessionList(run(1, '', 'no server running on /tmp/tmux-501/default')), 'po-cxp-11111111')).toBe('unknown')
@@ -1558,13 +1681,13 @@ homeTest('0.63.60: deleting a table first appends it (with its pins and seats) t
     const after = await handle(new Request('http://127.0.0.1/state.json')).then(r => r.json() as any)
     const t = after.tables.find((x: any) => !before.has(x.id) && x.name === '要刪的桌')
     expect(t).toBeTruthy()
-    expect((await post({ op: 'edit', id: t.id, size: 6 })).ok).toBe(true)
+    expect((await post({ op: 'edit', id: t.id, size: 8 })).ok).toBe(true)
     expect((await post({ op: 'delete', id: 99999 })).ok).toBe(false) // 找不到：不留檔
     expect(existsSync(deletedFile())).toBe(false)
     expect((await post({ op: 'delete', id: t.id, force: true })).ok).toBe(true)
     const rows = readFileSync(deletedFile(), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(rows.length).toBe(1)
-    expect(rows[0].table).toMatchObject({ id: t.id, name: '要刪的桌', size: 6 })
+    expect(rows[0].table).toMatchObject({ id: t.id, name: '要刪的桌', size: 8 })
     expect(typeof rows[0].at).toBe('number')
     expect(rows[0].pins).toEqual({})
     if (process.platform !== 'win32') expect(statSync(deletedFile()).mode & 0o777).toBe(0o600) // Windows 沒有 600 可言
@@ -1630,10 +1753,81 @@ homeTest('0.63.60: /state.json shares one roster within the cache window; any wr
   }
 })
 
+// ---------- 0.65.15 團隊分桌（顧問裁示 D3） ----------
+test('0.65.15 split D3: saying to the main table reaches the split too; saying at the split reaches only the split', async () => {
+  const people = [{ id: 'b', plate: '主', seat: 't1.0' }, { id: 'a', plate: '甲', seat: 't1.1' }, { id: 'c', plate: '丙', seat: 't3.0' }, { id: 'x', plate: '別桌', seat: 't2.0' }]
+  const tables = [{ id: 1, name: '一號桌', size: 8 }, { id: 2, name: '二號桌', size: 4 }, { id: 3, name: '一號桌（2）', size: 4, splitOf: 1, part: 2 }]
+  for (const [id, want] of [[1, ['a', 'b', 'c']], [3, ['c']]] as const) {
+    const got: string[] = []
+    const dep = { roster: () => ({ tables, people } as any), deliver: async (pid: string) => { got.push(pid); return { state: 'sent' as const } }, save: async () => ({}), base: () => '/u/p', log: () => true }
+    const r = await sayToTable(id, '大家好', undefined, 0, undefined, dep as any)
+    expect(r.ok).toBe(true)
+    expect(got.sort()).toEqual([...want])
+  }
+})
+
+test('0.65.15 split D3: team-up on the main table lists members sitting at the split; the split itself cannot be teamed up', async () => {
+  const { teamDeps } = await import('./server')
+  const { teamPreview } = await import('./teamup')
+  const os = require('node:os'), fs = require('node:fs')
+  const people = [{ id: 'b1', plate: '主', agent: '主管名', role: 'manager', seat: 't5.0' }, { id: 'a1', plate: '甲', agent: '甲名', role: 'staff', seat: 't5.1' }, { id: 'c1', plate: '丙', agent: '丙名', role: 'staff', seat: 't6.0' }]
+  const S: any = { tables: [{ id: 5, name: '五號桌', size: 2, team: '主管名' }, { id: 6, name: '五號桌（2）', size: 2, splitOf: 5, part: 2, auto: true }], seats: {}, pins: {}, nextId: 7 }
+  const dir = fs.mkdtempSync(join(os.tmpdir(), 'po-split-'))
+  const src = { roster: () => ({ people }), peek: () => ({ people }), store: () => S, persist: () => {}, order: () => true, mail: () => true, dir: () => dir, deliver: async () => ({ state: 'sent' as const }) }
+  const v: any = teamPreview(5, teamDeps(src))
+  expect(v.ok).toBe(true)
+  expect(v.members.sort()).toEqual(['丙', '甲'])
+  expect((teamPreview(6, teamDeps(src)) as any).ok).toBe(false)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('handover 換主管（測試 #9）：舊主管沒有上層 → 新主管 team 清空（off），不會跟舊主管互相掛；有上層 → 接舊主管的上層', () => {
   const h = { newSid: 'n', oldId: 'o', oldTeam: undefined as string | undefined }
   const none = Object.fromEntries(swapOrders(h, ['n', 'o', 'x'], '新主管'))
   expect(none).toEqual({ n: { role: 'manager', team: 'off' }, o: { role: 'staff', team: '新主管' }, x: { team: '新主管' } })
   expect(Object.fromEntries(swapOrders({ ...h, oldTeam: '' }, ['n', 'o'], '新主管')).n).toEqual({ role: 'manager', team: 'off' })
   expect(Object.fromEntries(swapOrders({ ...h, oldTeam: '大老闆' }, ['n', 'o'], '新主管')).n).toEqual({ role: 'manager', team: '大老闆' })
+})
+
+// ---------- 0.66.0 合併（顧問閘門裁示條件 3）：登入連結的 t、連結本身、session 值不進任何紀錄或 stdout／stderr ----------
+test('0.66.0 gate condition 3: a full browser login leaves the one-time token, the link and the session value out of access-log, approve-log, stdout and stderr', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'po-login-log-'))
+  const key = 'd'.repeat(64), log = join(dir, 'access-log.jsonl')
+  _setGatePatch({ key, dev: false, tailscale: false, log })
+  const out: string[] = []
+  const keep = { log: console.log, error: console.error, warn: console.warn, info: console.info }
+  const grab = (...a: unknown[]) => { out.push(a.map(String).join(' ')) }
+  console.log = grab; console.error = grab; console.warn = grab; console.info = grab
+  const so = process.stdout.write.bind(process.stdout), se = process.stderr.write.bind(process.stderr)
+  process.stdout.write = ((c: any, ...r: any[]) => { out.push(String(c)); return so(c, ...r) }) as any
+  process.stderr.write = ((c: any, ...r: any[]) => { out.push(String(c)); return se(c, ...r) }) as any
+  try {
+    const at = (p: string, init: RequestInit = {}) => handle(new Request(`http://127.0.0.1:8767${p}`, { ...init, headers: { host: '127.0.0.1:8767', ...(init.headers as any) } }))
+    const link = (await (await at('/login-link', { method: 'POST', body: '{}', headers: { 'x-po-key': key } })).json() as any).url as string
+    const t = new URL(link).searchParams.get('t')!
+    const ok = await at(`/login?t=${t}`)
+    expect(ok.status).toBe(302)
+    const set = ok.headers.get('set-cookie')!
+    expect(set).toMatch(/^po_b_\d+=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict/)
+    const sid = set.split(';')[0].split('=')[1]
+    const cookie = set.split(';')[0]
+    expect((await at('/state.json', { headers: { cookie } })).status).toBe(200)
+    await at('/command', { method: 'POST', body: JSON.stringify({ id: 'nobody', text: 'hi' }), headers: { cookie, origin: 'http://127.0.0.1:8767', 'content-type': 'application/json' } })
+    expect((await at(`/login?t=${t}`)).status).toBe(401) // 用過的再用一次（錯誤路徑也不能印出來）
+    // 跨來源的寫入照公開版擋（條件 5）
+    expect((await at('/command', { method: 'POST', body: JSON.stringify({ id: 'nobody', text: 'hi' }), headers: { cookie, origin: 'http://evil.example', 'content-type': 'application/json' } })).status).toBe(403)
+    const logs = [log, join(dir, 'approve-log.jsonl'), join(homedir(), '.claude', 'pixel-office', 'access-log.jsonl'), join(homedir(), '.claude', 'pixel-office', 'approve-log.jsonl')]
+      .filter(f => existsSync(f)).map(f => readFileSync(f, 'utf8')).join('\n')
+    expect(logs).toContain('/login-link') // 有記到（高風險）
+    expect(logs).toContain('"risk":"high"')
+    for (const secret of [t, sid, link]) {
+      expect(logs.includes(secret)).toBe(false)
+      expect(out.join('\n').includes(secret)).toBe(false)
+    }
+  } finally {
+    Object.assign(console, keep)
+    process.stdout.write = so as any; process.stderr.write = se as any
+    _setGatePatch(GATE)
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

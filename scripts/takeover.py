@@ -105,7 +105,7 @@ def live():
 
 
 def is_lead(role):
-    """主管角色：名字是「<範圍>主管」（例 willy主管；jacky 2026-11-08 定不能只叫「主管」，舊卡的「主管」照樣認）"""
+    """主管角色：名字是「<範圍>主管」（例 上層主管；使用者 2026-11-08 定不能只叫「主管」，舊卡的「主管」照樣認）"""
     return role.endswith('主管')
 
 
@@ -253,7 +253,7 @@ def main(argv=None):
               + (f'；session 名稱要＝角色名 → 請使用者 /rename {rename_to}（只有使用者能改；改好後，team 記這個名字的下屬自動接上）' if rename_to != name else ''))
     taken = [] if other else sorted({s.get('agent') for s in live() if s.get('agent') == rename_to and s.get('id') != me.get('sessionId')})
     if a.role == '主管' or meta.get('reports_to') == '主管':
-        print('提醒：角色名或 reports_to 只叫「主管」，會跟別的專案撞名 → 請使用者把卡改成 <範圍>主管（例 willy主管；skill roles.md §1）')
+        print('提醒：角色名或 reports_to 只叫「主管」，會跟別的專案撞名 → 請使用者把卡改成 <範圍>主管（例 上層主管；skill roles.md §1）')
     if taken and rename_to != name:
         print(f'STOP：已有在線的 session 叫 {rename_to}（舊的持有者還開著？）→ 先問使用者關掉或改名，不要改成同名')
     if others:

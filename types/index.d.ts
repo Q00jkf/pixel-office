@@ -66,8 +66,12 @@ export type Coworker = {
   newTokens?: number
   /** 啟動時的 --name（classic SessionStart 的 session_title）：一次性對話靠它的前綴分組 */
   label?: string
-  /** 不是 Claude Code：agy＝Antigravity CLI（agy/agy_office.py 寫的狀態檔），SendMessage 送不到，改用 agy_office.py send */
+  /** 不是 Claude Code：agy＝Antigravity CLI（agy/agy_office.py 寫的狀態檔），SendMessage 送不到，改用 office_send 工具（0.64.3） */
   kind?: 'agy' | 'codex'
+  /** agy 才有（0.65.0）：app＝Gemini App 裡的對話（沒有工作區）、cli＝終端機的 agy */
+  surface?: 'app' | 'cli'
+  /** agy 才有：它載入的 agy 外掛版號（agy/plugin.json 的 version；install 複製的那份） */
+  agyVer?: string
   /** 這位的外掛載入的版號（0.63.25；Claude 的外掛寫，Codex／agy 沒有） */
   ver?: string
 }

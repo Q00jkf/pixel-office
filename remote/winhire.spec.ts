@@ -4,7 +4,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { _setOpenRoleRun, _stuck, CODEX_WIN_TEXT, folderTrusted, hireWindows, initHr, openRoleArgv, runOpenRole, spawnSyncW, stuckView, watchWinHire, winLaunches, winLaunchSet, winWindowOf, type Person } from './hr'
+import { _setOpenRoleRun, _stuck, CODEX_WIN_TEXT, folderTrusted, hireWindows, initHr, _hrDeps, openRoleArgv, runOpenRole, spawnSyncW, stuckView, watchWinHire, winLaunches, winLaunchSet, winWindowOf, type Person } from './hr'
 
 const base = mkdtempSync(join(tmpdir(), 'po-winhire-'))
 const cfg = join(base, 'cfg'), work = join(base, 'work'), fresh = join(base, 'fresh')
@@ -12,6 +12,7 @@ for (const d of [cfg, work, fresh]) mkdirSync(d, { recursive: true })
 const fwd = (p: string) => p.replace(/\\/g, '/')
 writeFileSync(join(cfg, '.claude.json'), JSON.stringify({ projects: { [fwd(work)]: { hasTrustDialogAccepted: true }, [fwd(fresh)]: { hasTrustDialogAccepted: false } } }))
 let people: Person[] = []
+const prevHr = _hrDeps() // 跑完還原（0.66.0：server.spec 在同一個 bun 程序裡會讀到這裡的 base）
 initHr({ base, hireConfigDir: () => cfg, hireDirs: () => [{ name: '工作', path: work }, { name: '新的', path: fresh }], people: () => people, sendCommand: () => undefined, port: () => 8782 })
 let calls: { args: string[]; env: Record<string, string | undefined>; task?: string }[] = []
 let reply = (args: string[]) => ({ code: 0, out: JSON.stringify({ sid: args[args.indexOf('--session-id') + 1], pid: 4242 }) + '\n', err: '' })
@@ -20,7 +21,7 @@ const old = _setOpenRoleRun((args, env) => {
   calls.push({ args, env, task: i >= 0 && existsSync(args[i + 1]) ? require('node:fs').readFileSync(args[i + 1], 'utf8') : undefined })
   return reply(args)
 })
-afterAll(() => { _setOpenRoleRun(old); rmSync(base, { recursive: true, force: true }) })
+afterAll(() => { _setOpenRoleRun(old); if (prevHr) initHr(prevHr); rmSync(base, { recursive: true, force: true }) })
 beforeEach(() => { calls = []; people = []; _stuck.clear() })
 const arg = (a: string[], k: string) => a[a.indexOf(k) + 1]
 

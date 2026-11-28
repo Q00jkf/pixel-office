@@ -10,7 +10,8 @@ import {
   pathLength, planePos, queueSpot, raidPath, raidPose, shownName, teamZones, walkerPos, zoneUnits,
   type Placement, type SceneOptions, type Seat, type Step, type Walker,
 } from './scene'
-import { CELL, PEOPLE, SHEET_H, SHEET_PNG, SHEET_W, SHIRTS, SPRITES, type SpriteId } from './sheet'
+import { species } from './officeV2'
+import { CELL, SHEET_H, SHEET_PNG, SHEET_W, SPRITES, type SpriteId } from './sheet'
 
 const { WALL, TOP_H, UNIT_W, UNIT_H, CLUSTER_W, ROW_SPLIT, CABINET_X, CAT_START, CAT_W, CAT_H, CAT_LIFT, DESK_W, COUNTER_W, MEET_DOOR_W, WALK_SPEED, TREAT_FRAMES } = GEOM
 
@@ -25,10 +26,10 @@ export type Shape =
   | { k: 'sprite'; id: SpriteId; src: Box4; x: number; y: number; w: number; h: number; flip?: boolean; flap?: 0 | 1 }
 
 /** 點得到的東西（場景單位的框）：家具開選單、寵物與柯基點了有反應；畫面疊按鈕時照這裡放 */
-export type Furniture = 'printer' | 'cabinet' | 'mailbox' | 'calendar' | 'vending' | 'clock' | 'meeting'
+export type Furniture = 'printer' | 'cabinet' | 'mailbox' | 'calendar' | 'vending' | 'clock' // 會議桌不再是能點的家具（開會拿掉，2026-11-27）
 export type Rect = { x: number; y: number; w: number; h: number }
 /** room＝這件東西所在的房間（選單不能跨出去，例如會議室的選單不壓主管室） */
-export type Hit = Rect & { what: Furniture | 'pet' | 'corgi' | 'window' | 'table'; sitting?: boolean; room?: Rect; table?: number }
+export type Hit = Rect & { what: Furniture | 'pet' | 'corgi' | 'window' | 'table' | 'person'; sitting?: boolean; room?: Rect; table?: number; id?: string } // person、id：v2 面板點人（0.64.0）
 
 /**
  * shapes → 夜間暗幕 → glow（夜裡發光的）→ labels（名牌、TEAM 牌：永遠最上層，什麼都蓋不到它）；
@@ -102,7 +103,6 @@ class Pen {
   hits: Hit[] = []
   avoid: Rect[] = []
   fixed: Rect[] = []
-  faces = new Map<string, number>() // 主管的人物造型（同場不重複），沒有就照名字雜湊
   lit = false // true 時畫到 glow（夜裡在暗幕之上：螢幕、問號、火花）
   constructor(readonly night: boolean) {}
   private put(s: Shape) {
@@ -328,10 +328,9 @@ function screen(p: Pen, x: number, y: number, w: number, mode: OfficeMode | null
   })
 }
 
-/** 造型：名字雜湊決定 5 個人物之一，再決定上衣顏色（主管一律深藍西裝、agy 一律白衣藍紫邊） */
-export function lookOf(who: Pick<Coworker, 'name' | 'role' | 'kind'>): { person: number; shirt: number } {
-  const hh = hash(who.name)
-  return { person: hh % PEOPLE, shirt: who.role === 'manager' ? SHIRTS - 1 : who.kind ? SHIRTS - 2 : Math.floor(hh / PEOPLE) % (SHIRTS - 2) }
+/** 造型（0.65.4）：照角色（officeV2 的 species，跟手機同一套）畫 MG1 縮圖；主管靠名牌的 ★、agy／Codex 靠 G／X 徽章區分 */
+export function lookOf(who: Pick<Coworker, 'kind'>): { species: ReturnType<typeof species> } {
+  return { species: species(who) }
 }
 
 /**
@@ -340,9 +339,7 @@ export function lookOf(who: Pick<Coworker, 'name' | 'role' | 'kind'>): { person:
  * done 跳高一點、error 左右抖＋冷汗、thinking 想法泡泡、waiting 問號、blocked 紅牌、reading 拿紙、idle 打瞌睡 z
  */
 function figure(p: Pen, x: number, y: number, who: Coworker, frame: number, walkStep?: number, side = false, dir = 0, back = false) {
-  const look = lookOf(who)
-  const person = p.faces.get(who.id) ?? look.person
-  const shirt = look.shirt
+  const sp = lookOf(who).species
   const mode = who.mode
   const shake = mode === 'error' ? (frame % 2 ? 0.4 : -0.4) : 0
   const bob = (mode === 'typing' || (walkStep !== undefined && walkStep !== 0)) && frame % 2 ? -PX : 0
@@ -351,7 +348,7 @@ function figure(p: Pen, x: number, y: number, who: Coworker, frame: number, walk
   const hy = y + hop
   const walking = walkStep !== undefined && walkStep !== 0
   const pose = back ? 'k' : walking ? `${dir !== 0 ? 'l' : ''}${walkStep > 0 ? 'a' : 'b'}` : ''
-  p.sprite(`p${person}s${shirt}${pose}` as SpriteId, hx - CELL.headX * PX, hy - CELL.headY * PX, CELL.w * PX, CELL.h * PX, walking && dir > 0)
+  p.sprite(`p${sp}${pose}` as SpriteId, hx - CELL.headX * PX, hy - CELL.headY * PX, CELL.w * PX, CELL.h * PX, walking && dir > 0)
   if (who.isMe) p.circle(hx, hy - 0.3, 2.9, 'none', C.me, 0.35)
   if (mode === 'reading') p.spriteAt('paper', x + 1.4, hy + 2.2, 0.3)
 
@@ -406,14 +403,16 @@ function ctxBar(p: Pen, cx: number, baseline: number, who: Coworker) {
 }
 
 function nameTag(p: Pen, x: number, y: number, who: Coworker, maxW: number, bg: Paint, align: 'start' | 'middle' = 'middle', barAt = y) {
-  const badge = who.kind ? AGY_BADGE + 0.3 : 0 // 不是 Claude：agy 掛 G、Codex 掛 X
+  // 徽章只有 agy（G）和 Codex（X）掛；其他 kind（例如 deepseek）不掛（0.65.4 已知、smallfix 修）
+  const mark = who.kind === 'codex' ? 'X' : who.kind === 'agy' ? 'G' : ''
+  const badge = mark ? AGY_BADGE + 0.3 : 0
   const t = fitLabel(`${who.role === 'manager' ? '★' : ''}${shownName(who)}`, maxW - badge, NAME_SIZE, plateNo.get(who.id))
   const tx = align === 'middle' ? x - badge / 2 : x
   p.label(tx, y, t.text, t.size, who.isMe ? C.me : who.role === 'manager' ? C.goldDark : C.text, { anchor: align, bold: who.isMe, bg })
   ctxBar(p, align === 'middle' ? tx : tx + textWidth(t.text, t.size) / 2, barAt, who)
   if (!badge) return
   const bx = tx + (align === 'middle' ? textWidth(t.text, t.size) / 2 : textWidth(t.text, t.size)) + 0.3
-  const [mark, color] = who.kind === 'codex' ? ['X', CODEX] : ['G', AGY]
+  const color = mark === 'X' ? CODEX : AGY
   p.labelRect(bx, y - t.size * 0.85, AGY_BADGE, t.size * 1.05, color, 0.4)
   p.label(bx + AGY_BADGE / 2, y - 0.2, mark, t.size * 0.8, SW.white, { anchor: 'middle', bold: true, bg: color })
 }
@@ -564,7 +563,7 @@ export function drawVector(crew: Coworker[], frame: number, width: number, rows:
     moving.set(w.id, at)
     if (w.kind && (frame - w.start) * WALK_SPEED < pathLength(w.path) / 2) errandOut.set(w.id, w.kind)
   }
-  const placed = assignSeats(crew, width, rows, seating, opts.meeting, opts.attendees)
+  const placed = assignSeats(crew, width, rows, seating)
   const prey = opts.raid ? placed.get(opts.raid.targetId) : undefined
   const raid = opts.raid && prey?.kind === 'staff' && !moving.has(opts.raid.targetId)
     ? raidPose(raidPath(prey, width, rows, opts.raid.start, opts.treatFrame, opts.catOffset, opts.pet), opts.raid.start, frame)
@@ -580,15 +579,6 @@ export function drawVector(crew: Coworker[], frame: number, width: number, rows:
   p.hits.push({ what: 'corgi', x: width - WALL - 9.5, y: WALL + TOP_H - 4.2, ...corgi })
   if (opts.corgiFed !== undefined && frame >= opts.corgiFed && frame - opts.corgiFed < TREAT_FRAMES) hearts(p, width - WALL - 5.5, WALL + TOP_H - 5 - (Math.floor((frame - opts.corgiFed) / 2) % 3))
 
-  // 主管都穿西裝，造型再撞就認不出誰是誰：依桌號從名字雜湊那個造型起找沒人用的
-  const used = new Set<number>()
-  for (const b of bosses.leads) {
-    let f = lookOf(b).person
-    for (let i = 0; i < PEOPLE && used.has(f); i++) f = (f + 1) % PEOPLE
-    used.add(f)
-    p.faces.set(b.id, f)
-  }
-
   const desks = [...placed].filter(([, pl]) => pl.kind === 'boss').sort((a, b) => a[1].slot - b[1].slot)
   const at = (id: string) => (!moving.has(id) ? byId.get(id) ?? null : null)
   if (desks.length <= 1) bossDesk(p, L.manager.x, L.manager.y, desks[0] ? at(desks[0][0]) : null, frame, bosses.extra)
@@ -598,25 +588,10 @@ export function drawVector(crew: Coworker[], frame: number, width: number, rows:
   for (const [id, pl] of placed) if (pl.kind === 'staff' && !moving.has(id)) sitting.set(`${pl.seat.x},${pl.seat.y}`, byId.get(id)!)
   for (const s of L.seats) unit(p, s.x, s.y, sitting.get(`${s.x},${s.y}`) ?? null, frame)
 
-  // 會議室：上排坐在桌子後面、面向畫面（先畫人再補畫桌面蓋住下半身），下排坐在桌前、背對畫面（人之後畫背面椅）
-  const meet = [...placed].filter(([id, pl]) => pl.kind === 'meet' && !moving.has(id) && byId.has(id))
-  const taken = new Set(meet.map(([, pl]) => pl.slot))
+  // 會議室：開會拿掉了（2026-11-27），只剩擺設——長桌加空椅子（上排的正面椅在房間那段畫過了，這裡補下排的背面椅），點了沒有選單
   const { cx: tx, cy: ty, a } = meetTable(L.officeX)
-  for (const top of [true, false]) {
-    for (const [id, pl] of meet) {
-      if ((pl.slot % 2 === 0) !== top) continue
-      const who = byId.get(id)!
-      figure(p, pl.seat.x + 0.5, pl.seat.y + 1.5, who, frame, undefined, false, 0, !top)
-      if (!top) chairBack(p, CHAIR, pl.seat.x + 0.5, pl.seat.y + 1.5)
-      const above = pl.seat.y - 1.2
-      nameTag(p, pl.seat.x + 0.5, top && above - NAME_SIZE >= WALL + 0.3 ? above : pl.seat.y + 6.4, who, 8, 'none') // 上排貼牆放不下就放到人下面
-    }
-    if (!top) for (const [i, s] of L.meet.entries()) if (i % 2 && !taken.has(i)) chairBack(p, CHAIR, s.x + 0.5, s.y + 1.5)
-    if (top) {
-      longTable(p, tx - a, ty - 4, 2 * a + 1, 8) // 長桌：素材左右兩端照比例、中段拉長
-      p.hits.push({ what: 'meeting', x: tx - a, y: ty - 4, w: 2 * a + 1, h: 8 })
-    }
-  }
+  longTable(p, tx - a, ty - 4, 2 * a + 1, 8) // 長桌：素材左右兩端照比例、中段拉長
+  for (const [i, s] of L.meet.entries()) if (i % 2) chairBack(p, CHAIR, s.x + 0.5, s.y + 1.5)
 
   // 寵物先畫、走動與排隊的人後畫：窄面板排隊位置跟貓的路線重疊時人在前面（位置是跟 Raster 共用的計算，不改）
   const kind = opts.pet ?? 'cat'

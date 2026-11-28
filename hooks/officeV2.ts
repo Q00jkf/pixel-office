@@ -1,17 +1,18 @@
 // v2 辦公室的座位與協作桌（2026-11-22 從 v2 預覽伺服器搬進來）。純資料、不碰檔案：手機版伺服器（remote/server.ts）與面板（register.tsx）共用
-// 版面：上方「協作區」（協作桌 2／4／6／8 人，圍著桌子坐）、下方「辦公區」（雙人辦公桌，大家面向下）
+// 版面：上方「協作區」（協作桌 4 或 8 人（0.65.19 起），圍著桌子坐）、下方「辦公區」（雙人辦公桌，大家面向下）
 // 座位用字串代號：協作桌 `t<桌號>.<i>`（i 偶數＝遠側面向下、奇數＝近側面向上，每兩個一欄）、辦公區 `o<k>`
 // 分配順序：①長按拖過的（pins）②同一個主管底下的人（主管＋掛他的員工）坐同一張協作桌，主管固定坐 0 號 ③其餘坐辦公區
 // 協作桌由使用者新增／改人數／改名／刪除；團隊沒桌子時自動開一張剛好坐得下的（auto），團隊都下線就收掉自動開的那張
 // 座位表存在 ~/.claude/pixel-office/office-<port>.json（手機版伺服器寫；面板只讀，排出來跟手機一樣）
 import type { Coworker } from '../types'
+import { V2_TABLES } from './sheetV2'
 
 /** collab：這桌的協作資料夾（放 collab.md、checkpoints/；0.62.9）。交接、接手一律讀它，沒設才退回解析主管的工作資料夾 */
 /** 協作桌設成一組（0.63.45，remote/teamup.ts）：主管、team 值、已通知的人、三步是否都做完 */
 export type TeamGroup = { boss: string; team: string; notified: string[]; bossKnows?: string[]; dir?: string; at: number; complete: boolean } // bossKnows：主管已收過通知、知道在組裡的成員
-export type Table = { id: number; name: string; size: number; team?: string; auto?: boolean; collab?: string; admin?: string; bossLeft?: number; group?: TeamGroup } // admin：這桌行政的 session id（0.62.10）；bossLeft：主管關掉 App 分頁被解雇的時間（0.63.24，有新主管就清掉）
+export type Table = { id: number; name: string; size: number; team?: string; auto?: boolean; collab?: string; admin?: string; bossLeft?: number; group?: TeamGroup; splitOf?: number; part?: number } // splitOf／part：分桌（0.65.15）＝這隊主桌的 id、第幾張（2 起）；分桌不設 team，跟著主桌走。admin：這桌行政的 session id（0.62.10）；bossLeft：主管關掉 App 分頁被解雇的時間（0.63.24，有新主管就清掉）
 /** noAuto：使用者刪掉過桌子的團隊（主管 agent → true）：這隊先坐辦公區、不自動開新桌，等這隊都下線才清（0.62.18） */
-export type Store = { tables: Table[]; seats: Record<string, { key: string; seen: number }>; pins: Record<string, string>; nextId: number; noAuto?: Record<string, true>; reserved?: Record<string, string>; pinBy?: Record<string, PinSrc>; joined?: Record<string, Joined>; bossAt?: Record<string, number>; handApplied?: Record<string, number> } // reserved：不在線也替他保留的座位（0.63.29，交給 App 的 Codex）
+export type Store = { tables: Table[]; seats: Record<string, { key: string; seen: number }>; pins: Record<string, string>; nextId: number; noAuto?: Record<string, true>; reserved?: Record<string, string>; pinBy?: Record<string, PinSrc>; joined?: Record<string, Joined>; bossAt?: Record<string, number>; handApplied?: Record<string, number>; hired?: Record<string, Hired>; noSplit?: Record<string, true>; slackSince?: Record<string, number> } // noSplit：使用者刪過分桌的主桌 id → 這隊下線前不再開分桌；slackSince：分桌 id → 開始可以收回主桌的時間（0.65.15）。reserved：不在線也替他保留的座位（0.63.29，交給 App 的 Codex）
 /**
  * 0.63.58（顧問裁示）：pins 格式不改（舊檔讀得懂），另外記
  * - pinBy：釘選的來源。hire＝招聘、交接、系統替人換位；drag＝使用者用 /move 拖的。沒有來源的是舊釘選
@@ -21,13 +22,48 @@ export type Store = { tables: Table[]; seats: Record<string, { key: string; seen
  *   紀錄還在 handovers 檔裡就不忘；不在檔裡、而且套用超過 7 天才刪（複審 H-1b）
  */
 export type PinSrc = { by: 'hire' | 'drag'; at: number }
+/**
+ * 0.65.6（電腦招自動模式，顧問裁示條件 2）：招聘紀錄。可有可無，舊檔沒有這欄照常讀；舊版伺服器讀到會略過（parseStore 只留認得的欄位）。
+ * via＝gate 判定的來源（key＝本機金鑰、jwt＝手機頁、其他）；perm＝招聘時生效的模式（agy 一律記 preset）
+ */
+export type Hired = { via: string; perm: string; at: number }
 export type Joined = { team: string; next?: string; at?: number }
 /** 分座位要用到的欄位（state.json 的每個人） */
 export type Seatable = { id: string; role?: string; agent?: string; team?: string; plate?: string; name?: string }
 
-export const SIZES = [2, 4, 6, 8]
-const fitSize = (n: number) => SIZES.find(s => s >= n) ?? 8
+/** 協作桌的人數選項（0.65.2，顧問裁示）：從素材表 V2_TABLES 的 ctable<N> 讀，不寫死；10、12 人桌的底圖一進 sheet，選單就自動多出來 */
+export function sizesOf(tables: Record<string, unknown>): number[] {
+  return [...new Set(Object.keys(tables).map(k => /^ctable(\d+)$/.exec(k)?.[1]).filter((x): x is string => !!x).map(Number).filter(n => n > 0))].sort((a, b) => a - b)
+}
+/** 協作桌只能 4 人或 8 人（使用者 11/28：「一個桌子要麼4人，要麼8人」；顧問裁示 桌子只有4和8-裁示-2026-11-28.md）。辦公區不算 */
+export const TABLE_CHOICES: readonly number[] = [4, 8]
+/** 選單、/tables、自動開桌用的大小＝素材表有、而且是 4 或 8 的 */
+export const TABLE_SIZES: readonly number[] = sizesOf(V2_TABLES).filter(n => TABLE_CHOICES.includes(n))
+/** 最大的那張＝assign 開桌、/tables 的上限 */
+export const MAX_TABLE = TABLE_SIZES[TABLE_SIZES.length - 1] ?? 8
+/** 舊名字（照舊匯出）：等於 TABLE_SIZES */
+export const SIZES = TABLE_SIZES
+export const sizesText = (sizes: readonly number[] = TABLE_SIZES) => sizes.join('、')
+const fitSize = (n: number) => TABLE_SIZES.find(s => s >= n) ?? MAX_TABLE
+/**
+ * 舊規格的桌子（2、6 人，0.65.18 以前開的）換成大一號：2→4、6→8（顧問裁示決定 1、條件 1）。
+ * 只會變大（大小比 MAX_TABLE 還大的不動，免得有人被移出）；座號不變；auto 照原值（使用者開的照舊不會被自動改）。
+ * 放在 assign 最前面，跑第二次什麼都不會改
+ */
+export function upgradeSizes(S: Store): boolean {
+  let dirty = false
+  for (const t of S.tables) {
+    if (TABLE_SIZES.includes(t.size)) continue
+    const to = fitSize(t.size)
+    if (to > t.size) { t.size = to; dirty = true }
+  }
+  return dirty
+}
 const KEEP_MS = 30 * 24 * 3600e3
+/** 分桌收回主桌要等的時間（0.65.15，顧問 D2 裁示）：條件連續成立這麼久才搬，有人短暫離線又回來不會來回搬 */
+export const SLACK_MS = 60e3
+/** 這張主桌的分桌，照 part 排（0.65.15） */
+export const splitsOf = (S: Store, mainId: number): Table[] => S.tables.filter(x => x.splitOf === mainId).sort((a, b) => (a.part ?? 0) - (b.part ?? 0))
 
 export const emptyStore = (): Store => ({ tables: [], seats: {}, pins: {}, nextId: 1 })
 
@@ -35,7 +71,7 @@ export const emptyStore = (): Store => ({ tables: [], seats: {}, pins: {}, nextI
 export function parseStore(text: string | undefined): Store {
   try {
     const j = JSON.parse(String(text))
-    return { tables: Array.isArray(j.tables) ? j.tables : [], seats: j.seats ?? {}, pins: j.pins ?? {}, nextId: Number(j.nextId) || 1, ...(j.noAuto && typeof j.noAuto === 'object' ? { noAuto: j.noAuto } : {}), ...(j.reserved && typeof j.reserved === 'object' ? { reserved: j.reserved } : {}), ...(obj(j.pinBy) ? { pinBy: j.pinBy } : {}), ...(obj(j.joined) ? { joined: j.joined } : {}), ...(obj(j.bossAt) ? { bossAt: j.bossAt } : {}), ...(obj(j.handApplied) ? { handApplied: j.handApplied } : {}) }
+    return { tables: Array.isArray(j.tables) ? j.tables : [], seats: j.seats ?? {}, pins: j.pins ?? {}, nextId: Number(j.nextId) || 1, ...(j.noAuto && typeof j.noAuto === 'object' ? { noAuto: j.noAuto } : {}), ...(j.reserved && typeof j.reserved === 'object' ? { reserved: j.reserved } : {}), ...(obj(j.pinBy) ? { pinBy: j.pinBy } : {}), ...(obj(j.joined) ? { joined: j.joined } : {}), ...(obj(j.bossAt) ? { bossAt: j.bossAt } : {}), ...(obj(j.handApplied) ? { handApplied: j.handApplied } : {}), ...(obj(j.hired) ? { hired: j.hired } : {}), ...(obj(j.noSplit) ? { noSplit: j.noSplit } : {}), ...(obj(j.slackSince) ? { slackSince: j.slackSince } : {}) }
   } catch {
     return emptyStore()
   }
@@ -50,6 +86,35 @@ export function pinSeat(S: Store, id: string, key: string, by: PinSrc['by'], now
 export function unpin(S: Store, id: string): void {
   delete S.pins[id]
   if (S.pinBy) delete S.pinBy[id]
+}
+
+/** 記下招聘紀錄（0.65.6）；30 天前、已經不在座位表上的舊紀錄順手清掉 */
+export function recordHire(S: Store, id: string, via: string, perm: string, now = Date.now()): void {
+  const H = (S.hired ??= {})
+  H[id] = { via, perm, at: now }
+  for (const [k, v] of Object.entries(H)) if (k !== id && now - (Number(v?.at) || 0) > KEEP_MS && !S.seats[k] && !S.pins[k]) delete H[k]
+}
+/** 暫代 id 轉正（cxp-／agp- → 正式 id）：招聘紀錄跟著搬（顧問條件 3） */
+export function moveHire(S: Store, from: string, to: string): void {
+  const h = S.hired?.[from]
+  if (!h) return
+  S.hired![to] = h
+  delete S.hired![from]
+}
+/** 暫代 id 轉正（Codex 的 cxp-、agy 的 agp-，0.62.20／0.65.0）：座位釘到正式 id、放掉暫代的；招聘紀錄一起搬（0.65.6，顧問條件 3） */
+export function promotePin(S: Store, from: string, to: string, now = Date.now()): void {
+  pinSeat(S, to, S.pins[from], 'hire', now)
+  unpin(S, from)
+  moveHire(S, from, to)
+}
+/**
+ * 「電腦招的・自動模式」（0.65.6，顧問條件 1、4）：三件事都要符合——用本機金鑰招的、招聘時是 auto、現在還是 auto。
+ * agy 一律 false（它自不自動看 Gemini 的全機設定，不是招聘時選的）；手機招的（jwt）永遠 false；沒有紀錄（舊檔、不是辦公室招的）false
+ */
+export function autoByPC(S: Store, p: { id: string; kind?: string; perm?: string }): boolean {
+  if (p.kind === 'agy') return false
+  const h = S.hired?.[p.id]
+  return !!h && h.via === 'key' && h.perm === 'auto' && p.perm === 'auto'
 }
 
 /**
@@ -176,16 +241,26 @@ export function claimTables(S: Store, people: Seatable[], teams: Map<string, Sea
   return dirty
 }
 
+/** 主桌不在了的分桌（主桌被刪、被收掉）：拿掉 splitOf／part，變成一張沒有 team 的普通桌；自動開的照自動桌規則，空了就收（0.65.15） */
+export function healSplits(S: Store): boolean {
+  let dirty = false
+  for (const t of S.tables) if (t.splitOf !== undefined && !S.tables.some(m => m.id === t.splitOf && m.splitOf === undefined)) {
+    delete t.splitOf; delete t.part; dirty = true
+  }
+  return dirty
+}
+
 /** 每個人坐哪（session id → 座位代號）；S 有變動且 persist 時回傳 dirty＝true，呼叫端決定要不要存檔 */
 /** handovers：伺服器讀到的交接紀錄；沒給（外掛面板、只看的預覽、讀檔失敗）就不用紀錄認桌，也不清 handApplied */
 export function assign(S: Store, people: Seatable[], now = Date.now(), handovers?: HandoverHint[]): { map: Map<string, string>; dirty: boolean } {
   const out = new Map<string, string>(), used = new Set<string>()
-  let dirty = false
+  let dirty = upgradeSizes(S) // 舊規格 2、6 人桌換成 4、8：要在最前面，下面的 seatExists 才照新大小判斷（B 指出）
   const take = (id: string, key: string) => { out.set(id, key); used.add(key) }
   // ⓪ 保留的座位：本人不在線時別人不能坐（0.63.29，交給 App 的 Codex；審查第 4 項）
   const here = new Set(people.map(p => p.id))
   for (const [id, k] of Object.entries(S.reserved ?? {})) if (!here.has(id) && seatExists(S, k)) used.add(k)
   const teams = teamsOf(people)
+  if (healSplits(S)) dirty = true
   const inTeam = new Set<string>()
   for (const members of teams.values()) for (const p of members.slice(1)) inTeam.add(p.id)
   // team 改了才把人拉回團隊桌（0.63.58，顧問裁示）：
@@ -220,38 +295,50 @@ export function assign(S: Store, people: Seatable[], now = Date.now(), handovers
   }
   // ① 拖過的
   for (const p of people) { const k = S.pins[p.id]; if (k && seatExists(S, k) && !used.has(k)) take(p.id, k) }
-  // ② 團隊同桌
+  // ② 團隊同桌（0.65.15 分桌，顧問裁示）：主管坐主桌 0 號；組員依序坐回原位 → 主桌空位 → 自動主桌加大到 8 人 → 分桌空位 → 外人讓位 → 開新分桌
   for (const [agent, members] of [...teams].sort((a, b) => a[0].localeCompare(b[0]))) {
-    let t = S.tables.find(t => t.team === agent)
+    let t = S.tables.find(t => t.team === agent && !t.splitOf)
     const rest = members.filter(p => !out.has(p.id))
     if (!rest.length) continue
     if (!t && S.noAuto?.[agent]) continue // 使用者剛刪掉這隊的桌：不馬上再開一張（閃一下），先坐辦公區
     if (!t) {
-      t = S.tables.find(t => !t.team && t.size >= members.length)
+      t = S.tables.find(t => !t.team && !t.splitOf && t.size >= members.length)
       if (t) t.team = agent
       else { t = { id: S.nextId++, name: `${members[0].plate || members[0].name}團隊`, size: fitSize(members.length), team: agent, auto: true }; S.tables.push(t) }
       dirty = true
     }
-    // 自動開的桌照人數加大（0.64.7，jacky 11-27）：開桌後組員變多就跟著長，最多 8 人；使用者建的桌不動、不縮小
-    if (t.auto && t.size < fitSize(members.length)) { t.size = fitSize(members.length); dirty = true }
-    // 主管固定坐 0 號（遠側最左、臉朝畫面）；組員從 1 號起，原本的位置還空著就坐回去
-    const boss = members[0], head = `t${t.id}.0`
+    const main = t
+    const splits = () => splitsOf(S, main.id)
+    const on = (k: string | undefined, x: Table) => !!k && k.startsWith(`t${x.id}.`)
+    const free = (x: Table, from = 0) => { for (let i = from; i < x.size; i++) if (!used.has(`t${x.id}.${i}`)) return `t${x.id}.${i}` }
+    // 主管固定坐 0 號（遠側最左、臉朝畫面）；組員原本的位置（主桌或這隊的分桌）還空著就坐回去
+    const boss = members[0], head = `t${main.id}.0`
     if (!out.has(boss.id) && !used.has(head)) take(boss.id, head)
     for (const p of rest) {
       if (out.has(p.id)) continue
       const prev = S.seats[p.id]?.key
-      let key = prev && prev !== head && prev.startsWith(`t${t.id}.`) && seatExists(S, prev) && !used.has(prev) ? prev : undefined
-      for (let i = 1; !key && i < t.size; i++) if (!used.has(`t${t.id}.${i}`)) key = `t${t.id}.${i}`
-      if (key) take(p.id, key) // 桌子坐滿：留給 ③ 坐辦公區
+      if (prev && prev !== head && [main, ...splits()].some(x => on(prev, x)) && seatExists(S, prev) && !used.has(prev)) take(p.id, prev)
     }
-    // 桌子滿了（0.63.58，顧問裁示；使用者建的桌不自動加大，自動開的桌已在上面照人數加大，8 人是上限）：主人的組員還有人沒位子，桌上 team 不是這位主人、
-    // 釘選也不是使用者拖的（drag）的人讓位回辦公區，空出來的位子給組員；drag 的不動。從號碼大的先讓
-    const left = rest.filter(p => !out.has(p.id))
-    if (left.length) {
-      const pre = `t${t.id}.`
-      const off = people.filter(p => p.id !== boss.id && p.team !== agent && out.get(p.id)?.startsWith(pre) && out.get(p.id) !== head && S.pinBy?.[p.id]?.by !== 'drag')
-        .sort((a, b) => Number(out.get(b.id)!.slice(pre.length)) - Number(out.get(a.id)!.slice(pre.length)))
-      for (const p of left) {
+    const left = () => rest.filter(p => !out.has(p.id))
+    for (const p of left()) { const k = free(main, 1); if (!k) break; take(p.id, k) }
+    // D1（顧問裁示，放寬 0.63.58「不自動加大」）：自動開、沒被使用者改過的主桌，有人坐不下才加大到 fitSize(這隊在線人數)，最多 MAX_TABLE；不縮小。座位編號不變
+    if (left().length && main.auto && main.size < MAX_TABLE) {
+      const size = fitSize(members.length)
+      if (size > main.size) { main.size = size; dirty = true; for (const p of left()) { const k = free(main, 1); if (!k) break; take(p.id, k) } }
+    }
+    // 分桌也能從 4 加大到 8（顧問裁示決定 2，條件同 D1）：只限自動開、沒被改過的分桌；坐滿了先加大，再開下一張；座號不變、不縮小
+    for (const x of splits()) {
+      for (const p of left()) { const k = free(x); if (!k) break; take(p.id, k) }
+      if (left().length && x.auto && x.size < MAX_TABLE) { x.size = MAX_TABLE; dirty = true; for (const p of left()) { const k = free(x); if (!k) break; take(p.id, k) } }
+    }
+    // 桌子滿了（0.63.58，顧問裁示）：主人的組員還有人沒位子，主桌和分桌上 team 不是這位主人、釘選也不是使用者拖的（drag）的人讓位回辦公區，
+    // 空出來的位子給組員；drag 的不動。主桌先、號碼大的先讓
+    if (left().length) {
+      const mine = [main, ...splits()]
+      const rank = (k: string) => { const m = /^t(\d+)\.(\d+)$/.exec(k)!; return mine.findIndex(x => x.id === +m[1]) * 100 - +m[2] }
+      const off = people.filter(p => p.id !== boss.id && p.team !== agent && mine.some(x => on(out.get(p.id), x)) && out.get(p.id) !== head && S.pinBy?.[p.id]?.by !== 'drag')
+        .sort((a, b) => rank(out.get(a.id)!) - rank(out.get(b.id)!))
+      for (const p of left()) {
         const v = off.shift()
         if (!v) break
         const key = out.get(v.id)!
@@ -261,6 +348,29 @@ export function assign(S: Store, people: Seatable[], now = Date.now(), handovers
         out.set(p.id, key)
         dirty = true
       }
+    }
+    // 還坐不下：開分桌「主桌名（part）」，大小照還坐不下的人數，最多 MAX_TABLE；分桌不加大，坐滿就開下一張。使用者刪過這隊的分桌就先坐辦公區
+    while (left().length && !S.noSplit?.[String(main.id)]) {
+      const part = Math.max(1, ...splits().map(x => x.part ?? 1)) + 1
+      const x: Table = { id: S.nextId++, name: `${main.name}（${part}）`, size: fitSize(left().length), auto: true, splitOf: main.id, part }
+      S.tables.push(x)
+      dirty = true
+      for (const p of left()) { const k = free(x); if (!k) break; take(p.id, k) }
+    }
+    // D2（顧問裁示）：主桌空位坐得下某張自動分桌上的所有人、那些人都沒被釘住（drag、hire、保留座位），連續 1 分鐘就搬回主桌；分桌空了下面會收掉。
+    // 條件不成立就清掉 slackSince 重新計時。號碼大的分桌先收
+    for (const x of splits().reverse()) {
+      const sid = String(x.id)
+      const sit = [...out].filter(([, k]) => on(k, x)).map(([id]) => id)
+      const held = sit.some(id => S.pins[id]) || Object.values(S.reserved ?? {}).some(k => on(k, x))
+      const room = Array.from({ length: main.size - 1 }, (_, i) => `t${main.id}.${i + 1}`).filter(k => !used.has(k))
+      if (!x.auto || !sit.length || held || room.length < sit.length) { if (S.slackSince?.[sid] !== undefined) { delete S.slackSince[sid]; dirty = true }; continue }
+      const since = S.slackSince?.[sid]
+      if (since === undefined) { (S.slackSince ??= {})[sid] = now; dirty = true; continue }
+      if (now - since < SLACK_MS) continue
+      for (const id of sit) { const k = room.shift()!; used.delete(out.get(id)!); take(id, k) }
+      delete S.slackSince![sid]
+      dirty = true
     }
   }
   // ③ 辦公區
@@ -294,8 +404,12 @@ export function assign(S: Store, people: Seatable[], now = Date.now(), handovers
   if (S.noAuto) for (const a of Object.keys(S.noAuto)) if (!teams.has(a)) { delete S.noAuto[a]; dirty = true }
   const before = S.tables.length
   // 保留的座位也算有人（0.63.30，複驗第 4 項：交給 App 的人回來時那張自動桌還在）
-  S.tables = S.tables.filter(t => !t.auto || teams.has(t.team!) || [...out.values(), ...Object.values(S.reserved ?? {})].some(k => k.startsWith(`t${t.id}.`)))
+  // 分桌（0.65.15）：自動開的分桌，桌上沒人、也沒有保留座位就收掉（不看這隊在不在線）；使用者改過的（auto＝false）不收
+  S.tables = S.tables.filter(t => !t.auto || (!t.splitOf && teams.has(t.team!)) || [...out.values(), ...Object.values(S.reserved ?? {})].some(k => k.startsWith(`t${t.id}.`)))
   if (S.tables.length !== before) { dirty = true; for (const [id, k] of Object.entries(S.pins)) if (!seatExists(S, k)) unpin(S, id) }
+  if (healSplits(S)) dirty = true
+  if (S.noSplit) for (const k of Object.keys(S.noSplit)) { const m = S.tables.find(t => t.id === +k); if (!m || !m.team || !teams.has(m.team)) { delete S.noSplit[k]; dirty = true } }
+  if (S.slackSince) for (const k of Object.keys(S.slackSince)) if (!S.tables.some(t => t.id === +k)) { delete S.slackSince[k]; dirty = true }
   return { map: out, dirty }
 }
 
@@ -332,14 +446,27 @@ export function groupView(g: TeamGroup | undefined, sit: { id: string; role?: st
 }
 
 /** 給畫面的協作桌：桌牌字、主管；有座位表（map）時加同桌名單與狀態（count、status、waiting） */
+/** 分桌（0.65.15）：splitOf＝主桌 id、part＝第幾張、mainName＝主桌名。自動分桌的名字照主桌名加「（part）」，使用者改過的照使用者寫的；分桌一律不標缺主管 */
 export const tablesOut = (S: Store, people: (Seatable & { mode?: string })[], map?: Map<string, string>) => S.tables.map(t => {
-  const mgr = t.team ? people.find(p => p.agent === t.team) : undefined
+  const main = t.splitOf !== undefined ? S.tables.find(m => m.id === t.splitOf && m.splitOf === undefined) : undefined
+  const team = main ? main.team : t.team
+  const mgr = team ? people.find(p => p.agent === team) : undefined
   const teamName = mgr ? mgr.plate : undefined
-  const base = { id: t.id, name: t.name, size: t.size, team: t.team, teamName, label: tableLabel(t.name, teamName), auto: !!t.auto, ...(t.collab ? { collab: t.collab } : {}) }
+  const name = main && t.auto ? `${main.name}（${t.part ?? 2}）` : t.name
+  const base = { id: t.id, name, size: t.size, team: t.team, teamName, label: tableLabel(name, teamName), auto: !!t.auto, ...(t.collab ? { collab: t.collab } : {}), ...(main ? { splitOf: main.id, part: t.part ?? 2, mainName: main.name } : {}) }
   if (!map) return base
   const sit = atTable(t.id, people, map), s = tableStatus(sit)
-  return { ...base, count: sit.length, status: s.text, waiting: s.waiting, blocked: s.blocked, members: sit.map(p => p.id), noBoss: needsBoss(sit), ...groupView(t.group, sit as { id: string; role?: string; team?: string }[]) }
+  return { ...base, count: sit.length, status: s.text, waiting: s.waiting, blocked: s.blocked, members: sit.map(p => p.id), noBoss: !main && needsBoss(sit), ...(main ? {} : groupView(t.group, sit as { id: string; role?: string; team?: string }[])) }
 })
+
+type TLike = { id: number; splitOf?: number; part?: number }
+/** 主桌＋它的分桌（0.65.15）：給 id 是主桌就回主桌和分桌的 id（照 part 排），是分桌或普通桌只回自己。tables 可以是 Store.tables 或 tablesOut 的結果 */
+export const tableGroup = (tables: TLike[], id: number): number[] => tables.some(t => t.id === id && t.splitOf === undefined)
+  ? [id, ...tables.filter(t => t.splitOf === id).sort((a, b) => (a.part ?? 0) - (b.part ?? 0)).map(t => t.id)] : [id]
+/** 分桌 → 它的主桌 id；其他桌回自己（聊天室、筆記共用主桌的，0.65.15 顧問 D3） */
+export const mainTable = (tables: TLike[], id: number): number => { const t = tables.find(x => x.id === id); return t?.splitOf !== undefined && tables.some(m => m.id === t.splitOf) ? t.splitOf : id }
+/** 坐在主桌和它所有分桌的人（主桌在前） */
+export const atGroup = <P extends { id: string }>(tables: TLike[], id: number, people: P[], map: Map<string, string>): P[] => tableGroup(tables, id).flatMap(x => atTable(x, people, map))
 
 /** 桌牌的字：桌名＋主管名牌；一方包含另一方（去掉空白再比）就只寫桌名（主管名牌常被截斷，例：「像素辦公室 v2 整」，2026-11-23 主管裁示寫桌名） */
 export function tableLabel(name: string, teamName?: string): string {
@@ -352,10 +479,22 @@ export function tableLabel(name: string, teamName?: string): string {
 
 /** 協作桌：新增／改人數／改名／刪除（有人坐的桌子要再按一次才刪；改小時坐不下的人下次自動改坐別處） */
 /** online：現在在線的 session id（給了就照它判斷「有人坐」；seats 的 seen 一小時才刷新一次，不能拿來判斷，0.62.18） */
-export function editTables(S: Store, b: any, online?: Set<string>): { ok: boolean; text: string } {
+/** 桌子改小時會被移出的人（0.65.2）：坐在這桌、座位號 ≥ 新人數的（有 online 就只算在線的） */
+export function movedBySize(S: Store, tableId: number, size: number, online?: Set<string>): string[] {
+  return sittersAt(S, tableId, online).filter(id => Number(S.seats[id]?.key.split('.')[1]) >= size)
+}
+export type EditResult = { ok: boolean; text: string; confirm?: boolean; moving?: string[]; movingIds?: string[] }
+/**
+ * plateOf：session id → 名牌（伺服器從名冊帶；給「會移出誰」用）。sizes：人數選項（測試可換）。
+ * 改小（0.65.2，顧問裁示）：有人會被移出、又沒帶 force → 不改，回 confirm＋moving（名牌），畫面上按第二次才帶 force
+ * 0.65.3（顧問裁示）：confirm 多帶 movingIds（session id）；按第二次帶 expect＝第一次的 movingIds。
+ *   伺服器重算，名單（集合）一樣才改；不一樣（兩次按之間有人坐進來、離開）不改，再回 confirm 列新名單——確認卡寫誰就只移誰。
+ *   現在沒有人會被移出：直接改（不會移出卡上沒寫的人）。帶 force 沒帶 expect（舊手機頁）：照 0.65.2。
+ */
+export function editTables(S: Store, b: any, online?: Set<string>, plateOf: (id: string) => string = id => id, sizes: readonly number[] = TABLE_SIZES): EditResult {
   const op = String(b?.op ?? '')
   if (op === 'add') {
-    const size = SIZES.includes(+b.size) ? +b.size : 4
+    const size = sizes.includes(+b.size) ? +b.size : sizes.includes(4) ? 4 : sizes[0]
     const t: Table = { id: S.nextId++, name: String(b.name ?? '').trim().slice(0, 12) || `協作桌 ${S.nextId - 1}`, size }
     S.tables.push(t)
     return { ok: true, text: `加了一張 ${size} 人協作桌「${t.name}」` }
@@ -363,7 +502,20 @@ export function editTables(S: Store, b: any, online?: Set<string>): { ok: boolea
   const t = S.tables.find(t => t.id === +b?.id)
   if (!t) return { ok: false, text: '找不到這張桌子' }
   if (op === 'edit') {
-    if (b.size !== undefined) { if (!SIZES.includes(+b.size)) return { ok: false, text: '人數只能是 2、4、6、8' }; t.size = +b.size }
+    let moved: string[] = [], movedIds: string[] = []
+    if (b.size !== undefined) {
+      const size = +b.size
+      if (!sizes.includes(size)) return { ok: false, text: `人數只能是 ${sizesText(sizes)}` }
+      const ids = size < t.size ? movedBySize(S, t.id, size, online) : []
+      moved = ids.map(plateOf); movedIds = ids
+      const ask = (head = '') => ({ ok: false, confirm: true, moving: moved, movingIds: ids, text: `${head}改成 ${size} 人座，${moved.join('、')} 會移出這桌（改坐別處）。再按一次確定` })
+      if (ids.length && b.force !== true) return ask()
+      if (ids.length && Array.isArray(b.expect)) {
+        const want = new Set(b.expect.filter((x: unknown): x is string => typeof x === 'string'))
+        if (want.size !== ids.length || ids.some(id => !want.has(id))) return ask('名單變了：')
+      }
+      t.size = size
+    }
     if (b.name !== undefined) t.name = String(b.name).trim().slice(0, 12) || t.name
     if (b.collab !== undefined) {
       const c = String(b.collab).trim().replace(/[\\/]+$/, '')
@@ -373,12 +525,13 @@ export function editTables(S: Store, b: any, online?: Set<string>): { ok: boolea
     }
     t.auto = false // 改過的桌子就是固定的，不會自動收掉
     for (const [id, k] of Object.entries(S.pins)) if (!seatExists(S, k)) unpin(S, id)
-    return { ok: true, text: `改好了：${t.name}（${t.size} 人）` }
+    return { ok: true, text: `改好了：${t.name}（${t.size} 人）${moved.length ? `；${moved.join('、')} 已移出，會改坐別處` : ''}`, ...(moved.length ? { moving: moved, movingIds: movedIds } : {}) }
   }
   if (op === 'delete') {
     if (sittersAt(S, t.id, online).length && !b.force) return { ok: false, text: '這張桌子還有人坐，先把人搬走，或再按一次確定刪除' }
     S.tables = S.tables.filter(x => x !== t)
     if (t.team) (S.noAuto ??= {})[t.team] = true
+    if (t.splitOf !== undefined) (S.noSplit ??= {})[String(t.splitOf)] = true // 刪掉分桌：這隊下線前不再開分桌（0.65.15）
     for (const [id, k] of Object.entries(S.pins)) if (k.startsWith(`t${t.id}.`)) unpin(S, id)
     return { ok: true, text: `刪掉了「${t.name}」` }
   }
@@ -418,14 +571,16 @@ const NAMES = ['檔案管理員', '文書助理', '報價助理', '行程規劃'
 const DEMO_MODES = ['typing', 'thinking', 'reading', 'idle', 'idle', 'typing', 'done', 'waiting', 'thinking', 'blocked', 'idle', 'reading']
 const DEMO_SP = ['claude', 'deepseek', 'chatgpt', 'gemini'] as const
 const SP_NAME = { claude: 'Claude', deepseek: 'DeepSeek', chatgpt: 'ChatGPT', gemini: 'Gemini' }
-export function demoPeople(n: number, modeText: Record<string, string>, now = Date.now()): any[] {
+/** bigteam（0.65.15，顧問裁示：給使用者看分桌）：前 bigteam 位是同一隊（0 號主管、其他是組員），其他人照原本的規則；0＝不用 */
+export function demoPeople(n: number, modeText: Record<string, string>, now = Date.now(), bigteam = 0): any[] {
   const out: any[] = []
   for (let i = 0; i < n; i++) {
 
     const sp = DEMO_SP[((i * 2654435761) >>> 0) % 7 % 4]
     const plate = `${NAMES[i % NAMES.length]}${i >= NAMES.length ? Math.floor(i / NAMES.length) + 1 : ''}`
     // 每 9 人一位主管；主管後面 3 人掛在他底下（同桌示意），其他人沒有主管（辦公區）
-    const boss = i % 9 === 0, lead = Math.floor(i / 9) * 9, inTeam = !boss && i - lead <= 3 && i - lead > 0
+    const big = i < bigteam
+    const boss = big ? i === 0 : i % 9 === 0, lead = big ? 0 : Math.floor(i / 9) * 9, inTeam = big ? i > 0 : !boss && i - lead <= 3 && i - lead > 0
     // 每 15 秒換一次狀態，只換辦公區的人（坐協作桌的主管與組員固定，測試中途不會換掉在等的人；2026-11-23 e2e 偶發失敗）
     let mode = DEMO_MODES[(i * 7 + Math.floor(now / 15000) * (i % 3 === 0 && !boss && !inTeam ? 1 : 0)) % DEMO_MODES.length]
     // 示意傳話：每隊 1 號每 20 秒傳一封給主管（手機看得到紙飛機）
@@ -469,8 +624,9 @@ export function parseChat(raw: unknown, now = Date.now()): ChatEntry | undefined
 }
 
 /** 一則傳話要記到哪幾張桌：寄件人、收件人坐的協作桌（同桌就一張） */
-export function chatTables(map: Map<string, string>, fromId: string, toId?: string): number[] {
-  const t = (id?: string) => { const m = id ? /^t(\d+)\./.exec(map.get(id) ?? '') : null; return m ? +m[1] : undefined }
+/** tables（0.65.15）：給了就把分桌換成主桌（聊天室共用主桌的） */
+export function chatTables(map: Map<string, string>, fromId: string, toId?: string, tables?: TLike[]): number[] {
+  const t = (id?: string) => { const m = id ? /^t(\d+)\./.exec(map.get(id) ?? '') : null; return m ? (tables ? mainTable(tables, +m[1]) : +m[1]) : undefined }
   return [...new Set([t(fromId), t(toId)].filter((x): x is number => x !== undefined))]
 }
 

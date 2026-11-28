@@ -164,8 +164,8 @@ test('desktop draws the office as an SVG under the size limit, with all buttons'
   expect(src).toContain('Microsoft JhengHei') // 0.14.0 起 Desktop 畫向量（vector.ts），不是點陣
   expect(String(svg!.props.alt)).toContain('online')
   // v2 沒有寵物、柯基（使用者 2026-11-22 決定）；家具選單、點窗戶切夜間照舊
-  for (const key of ['night', 'hit-printer', 'hit-cabinet', 'hit-mailbox', 'hit-vending', 'hit-meeting']) expect(await ui.find({ key })).toBeDefined()
-  for (const key of ['hit-pet', 'hit-corgi']) expect(await ui.find({ key })).toBeUndefined()
+  for (const key of ['night', 'hit-printer', 'hit-cabinet', 'hit-mailbox', 'hit-vending']) expect(await ui.find({ key })).toBeDefined()
+  for (const key of ['hit-pet', 'hit-corgi', 'hit-meeting']) expect(await ui.find({ key })).toBeUndefined()
   expect(await ui.find({ key: 'role' })).toBeUndefined() // 0.16.0 拿掉升為主管按鈕
   await ui.unmount()
 })
@@ -216,7 +216,7 @@ test('the model can set its own role through the office_profile tool', async ($,
 
 // ---------- 固定座位與升遷走路 ----------
 
-import { GEOM, assignSeats, corridorRoute, isAttendee, pathLength, rejoin, route, walkerPos } from './scene'
+import { GEOM, assignSeats, corridorRoute, pathLength, rejoin, route, walkerPos } from './scene'
 
 test('seats are sticky: someone leaving does not shuffle everyone else', () => {
   const a = P('alpha', 'a'), b = P('bravo', 'b'), c = P('charlie', 'c')
@@ -281,30 +281,14 @@ test('changing route mid-walk never teleports: turn back to the counter queue, o
 })
 
 
-test('meeting: idle peers walk into the meeting room, busy ones stay until done, everyone returns after', () => {
+// 2026-11-27 開會拿掉：assignSeats 不再收開會參數，會議室只剩擺設，誰都不會坐進去
+test('no meeting: nobody is ever seated in the meeting room; the room and its empty chairs are still drawn', () => {
   const boss = { ...P('boss', 'Jay', 'idle', false, 'manager'), agent: 'Office' }
-  const idle = { ...P('alpha', 'a'), team: 'Office' }
-  const busy = { ...P('bravo', 'b', 'typing'), team: 'Office' }
-  const other = P('charlie', 'c') // 不屬於 Team，不進會議室
-  const crew = [boss, idle, busy, other]
-  const before = assignSeats(crew, 112, 50)
-  const m1 = assignSeats(crew, 112, 50, before, true)
-  expect(m1.get('alpha')!.kind).toBe('meet')
-  expect(m1.get('bravo')!.kind).toBe('staff')
-  expect(m1.get('charlie')!.kind).toBe('staff')
-  expect(m1.get('boss')!.kind).toBe('boss')
-  // bravo 做完進來；alpha 開會中被叫去回話（變忙）也不起身、不換位
-  const m2 = assignSeats([boss, { ...idle, mode: 'thinking' as const }, { ...busy, mode: 'idle' as const }, other], 112, 50, m1, true)
-  expect(m2.get('alpha')).toEqual(m1.get('alpha'))
-  expect(m2.get('bravo')!.kind).toBe('meet')
-  expect(m2.get('bravo')!.slot).not.toBe(m2.get('alpha')!.slot)
-  // 散會：回到原本的位子，路線從會議室走出來
-  const after = assignSeats(crew, 112, 50, m2)
-  expect(after.get('alpha')!.seat).toEqual(before.get('alpha')!.seat)
-  const path = route(m2.get('alpha')!, after.get('alpha')!, 112, 50)
-  expect(path[0]).toEqual(m2.get('alpha')!.stand)
-  for (let i = 0; i < path.length - 1; i++) expect(path[i].x === path[i + 1].x || path[i].y === path[i + 1].y).toBe(true)
-  expect(encode(drawScene(crew, 1, 112, 50, [], m2, { meeting: true }))).toBeTruthy()
+  const crew = [boss, { ...P('alpha', 'a'), team: 'Office' }, { ...P('bravo', 'b', 'typing'), team: 'Office' }, P('charlie', 'c')]
+  const m = assignSeats(crew, 112, 50)
+  for (const pl of m.values()) expect(['boss', 'staff']).toContain(pl.kind)
+  const text = cellText(encode(drawScene(crew, 1, 112, 50, [], m)), 112, 50)
+  expect(text[11]).toContain('MEETING') // 門牌照舊
 })
 
 // ---------- 按鈕、夜間模式、餵貓、系統提示 ----------
@@ -1179,81 +1163,29 @@ test('/office pet switches cat, baby and bird in order and remembers the choice'
   await ui.unmount()
 })
 
-// ---------- 會議：參與者名單（不限 team） ----------
+// ---------- 2026-11-27 開會拿掉（顧問裁示附加條件 1、4） ----------
 
-test('with a participant list, exactly those people go in, team or not; refs and case are ignored', () => {
-  const boss = { ...P('boss', 'Jay', 'idle', false, 'manager'), agent: 'Office' }
-  const peer = { ...P('alpha', 'a'), team: 'Office', agent: 'llm-a' }
-  const outsider = { ...P('charlie', 'c'), agent: 'finance-c' } // 不是 team
-  const other = { ...P('delta', 'd'), team: 'Office', agent: 'llm-d' } // team 但沒被點名
-  const crew = [boss, peer, outsider, other]
-  const m = assignSeats(crew, 112, 50, undefined, true, ['LLM-A', 'finance-c [3fa9c1]'])
-  expect(m.get('alpha')!.kind).toBe('meet')
-  expect(m.get('charlie')!.kind).toBe('meet')
-  expect(m.get('delta')!.kind).toBe('staff')
-  expect(m.get('boss')!.kind).toBe('boss')
-  // 沒給名單：維持原本的行為（主管的 peer）
-  const old = assignSeats(crew, 112, 50, undefined, true)
-  expect(old.get('delta')!.kind).toBe('meet')
-  expect(old.get('charlie')!.kind).toBe('staff')
-})
-
-// 2026-10-08：實際狀態檔裡有兩個 session 的 agent 都是 llm-wiki-aegiverse-e4、兩個名牌都是 IT、
-// 四個沒登記 agent 的名牌都是 user —— 點名時 agent/name 都不唯一，該進的沒進、不該進的進去。
-test('a participant named with [ref] matches only that session, and stray spaces still match', () => {
-  const a = { ...P('a', 'e4'), agent: 'wiki-e4', ref: '180a9b' }
-  const b = { ...P('b', 'e4b'), agent: 'wiki-e4', ref: '019e4b' }
-  const noRef = { ...P('c', 'c'), agent: 'wiki-e4' } // 還沒登記 ref 的舊 session
-  expect(isAttendee(['wiki-e4 [180a9b]'])(a)).toBe(true)
-  expect(isAttendee(['wiki-e4 [180a9b]'])(b)).toBe(false) // ← 撞名時不再誤抓
-  expect(isAttendee(['wiki-e4 [180a9b]'])(noRef)).toBe(true) // 沒登記 ref 的人不能因此被排除
-  expect(isAttendee(['wiki-e4'])(a) && isAttendee(['wiki-e4'])(b)).toBe(true) // 沒帶 ref：維持舊行為
-  expect(isAttendee(['180a9b'])(a)).toBe(true) // 直接用 ref 點名
-  expect(isAttendee(['  wiki-e4  ', ' E4B '])(a)).toBe(true) // 前後空白不該讓人進不去
-  expect(isAttendee([' E4B '])(b)).toBe(true)
-})
-
-test('office_meeting writes meeting.json with topic and participants, and end clears it', async ($, on) => {
-  const files: Record<string, string> = {}
-  on('env.get', () => ({ value: 'C:/Users/tester' }))
+test('meeting removed: office_meeting is no longer a tool, /office meeting says it is gone, and meeting.json is never read or written', async ($, on) => {
+  const reads: string[] = [], writes: string[] = []
+  const tools: string[] = []
+  on('env.get', () => ({ value: '/Users/tester' }))
   on('clock.now', () => ({ value: 1_000_000 }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.read', (_$: any, e: any) => ({ value: files[e.path.split(/[\\/]/).pop() ?? ''] ?? '{}' }))
-  on('fs.write', (_$: any, e: any) => {
-    files[e.path.split(/[\\/]/).pop() ?? ''] = e.text
-    return { value: undefined }
-  })
-  const started: any = await $.tool.call({ tool: 'mcp__pixel-office__office_meeting', action: 'start', topic: '請購流程', participants: ['llm-a', 'finance-c'], minutes: 30 } as any)
-  const m = JSON.parse(files['meeting.json'])
-  expect(m.participants).toEqual(['llm-a', 'finance-c'])
-  expect(m.topic).toBe('請購流程')
-  expect(m.until).toBe(1_000_000 + 30 * 60000)
-  expect(JSON.stringify(started)).toContain('walk into the meeting room')
-  const none: any = await $.tool.call({ tool: 'mcp__pixel-office__office_meeting', action: 'start', participants: [] } as any)
-  expect(JSON.stringify(none)).toContain('participants')
-  // 不帶 minutes：不設期限
-  await $.tool.call({ tool: 'mcp__pixel-office__office_meeting', action: 'start', participants: ['llm-a'] } as any)
-  expect(JSON.parse(files['meeting.json']).until).toBe(Number.MAX_SAFE_INTEGER)
-  await $.tool.call({ tool: 'mcp__pixel-office__office_meeting', action: 'end' } as any)
-  expect(JSON.parse(files['meeting.json']).until).toBe(0)
-})
-
-test('an open-ended meeting ends by itself when none of the participants is online', async ($, on) => {
-  const files: Record<string, string> = { 'meeting.json': JSON.stringify({ until: Number.MAX_SAFE_INTEGER, topic: 't', participants: ['ghost'] }) }
-  on('env.get', () => ({ value: 'C:/Users/tester' }))
-  on('clock.now', () => ({ value: 1_000_000 }))
-  on('fs.list', () => ({ value: [] }))
-  on('fs.read', (_$: any, e: any) => ({ value: files[e.path.split(/[\\/]/).pop() ?? ''] ?? '{}' }))
-  on('fs.write', () => ({ value: undefined }))
+  on('fs.read', (_$: any, e: any) => { reads.push(String(e.path)); return { value: String(e.path).endsWith('meeting.json') ? JSON.stringify({ until: Number.MAX_SAFE_INTEGER, topic: 't', participants: ['me'] }) : '{}' } })
+  on('fs.write', (_$: any, e: any) => { writes.push(String(e.path)); return { value: undefined } })
+  on('tool.register', (_$: any, e: any) => { tools.push(e.name); return { value: undefined } as any })
   on('ui.open', () => ({ value: { isPlaced: true } }) as any)
-  await $.command.run({ command: 'office', args: '' } as any) // 開面板時會 refresh 一次，讀到 meeting.json
-  const r: any = await $.command.run({ command: 'office', args: 'meeting' } as any)
-  expect(String(r.text)).toContain('No meeting right now')
-  // 對照：參與者有人在線（自己，名牌預設 me）→ 開會中
-  files['meeting.json'] = JSON.stringify({ until: Number.MAX_SAFE_INTEGER, topic: 't', participants: ['ghost', 'me'] })
+  on('command.register', () => ({ value: undefined }) as any)
+  on('session.start', (_$: any, e: any) => e)
+  await ($ as any).session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'office', args: '' } as any)
-  const on2: any = await $.command.run({ command: 'office', args: 'meeting' } as any)
-  expect(String(on2.text)).toContain('In a meeting')
+  expect(tools).not.toContain('office_meeting')
+  expect(tools).toContain('office_profile')
+  const r: any = await $.command.run({ command: 'office', args: 'meeting' } as any)
+  expect(String(r.text)).toContain('開會功能已拿掉（0.65.x）')
+  expect(String((await $.command.run({ command: 'office', args: 'meeting off' } as any) as any).text)).toContain('開會功能已拿掉')
+  expect([...reads, ...writes].some(x => x.endsWith('/meeting.json'))).toBe(false)
+  expect(String((await $.command.run({ command: 'office', args: 'nope' } as any) as any).text)).toContain('/office meeting (removed)')
 })
 
 test('the silver-throated bushtit: its own colours, hops on the ground, flies straight to the person and sings with notes', () => {
@@ -2037,7 +1969,7 @@ test('furniture menus: every object has its default menu; buttons.json with the 
   expect(MENUS.calendar.map(i => i.prompt)).toEqual(['/llm-wiki:wiki-agenda', '/llm-wiki:wiki-agenda add'])
   expect(MENUS.vending.map(i => i.prompt)).toEqual(['/llm-wiki:wiki-doctor', '/llm-wiki:wiki'])
   expect(MENUS.clock.map(i => i.prompt)).toEqual(['/llm-wiki:wiki-day 開工', '/llm-wiki:wiki-day 收工'])
-  expect(MENUS.meeting).toEqual([{ label: 'Meeting', prompt: '/pixel-office:team start a meeting' }])
+  expect((MENUS as any).meeting).toBeUndefined() // 會議桌拿掉（2026-11-27）
   for (const f of FURNITURE) expect(MENUS[f].length).toBeGreaterThan(0)
 
   const mine = parseButtons([
@@ -2078,7 +2010,8 @@ test('desktop: clicking furniture opens its menu beside it, one at a time; choos
     return { text: e.text } as any
   })
   const ui = await $.ui.mount(DESKTOP())
-  for (const f of ['printer', 'cabinet', 'mailbox', 'calendar', 'clock', 'meeting']) expect(await ui.find({ key: `hit-${f}` })).toBeDefined()
+  for (const f of ['printer', 'cabinet', 'mailbox', 'calendar', 'clock']) expect(await ui.find({ key: `hit-${f}` })).toBeDefined()
+  expect(await ui.find({ key: 'hit-meeting' })).toBeUndefined() // 會議區只是擺設（2026-11-27）
   expect(await ui.find({ key: 'menu' })).toBeUndefined()
   // 選單美術第三批 P1：選單外觀畫在 v2 的 SVG 裡（字也在 SVG），上面疊看不見的按鈕
   const scene = async () => String(((await ui.find({ type: 'Svg' })) as any)?.props?.source ?? '')
@@ -2100,8 +2033,8 @@ test('desktop: clicking furniture opens its menu beside it, one at a time; choos
   await ui.press({ key: 'hit-clock' })
   await ui.press({ key: 'menu-cancel' }); await clock.advance(MENU_PRESS_MS + 50)
   expect(await ui.find({ key: 'menu' })).toBeUndefined()
-  await ui.press({ key: 'hit-meeting' })
-  await ui.press({ key: 'hit-meeting' }) // 再點同一件：收起來
+  await ui.press({ key: 'hit-clock' })
+  await ui.press({ key: 'hit-clock' }) // 再點同一件：收起來
   expect(await ui.find({ key: 'menu' })).toBeUndefined()
   await ui.unmount()
 })
@@ -2147,12 +2080,12 @@ test('desktop: the hit area covers the whole thing with blank plain buttons; at 
   await narrow.unmount()
 })
 
-test('terminal: the pet, printer, cabinet, mailbox and meeting table get a one-cell button; desktop-only things do not', async ($, on) => {
+test('terminal: the pet, printer, cabinet and mailbox get a one-cell button; desktop-only things and the meeting table (decor since 2026-11-27) do not', async ($, on) => {
   const writes: string[] = []
   MOCKS(on, writes)
   const ui = await $.ui.mount(PANE_PROPS)
   for (const k of ['hit-pet', 'hit-printer', 'hit-cabinet', 'hit-mailbox']) expect(await ui.find({ key: k })).toBeDefined()
-  for (const k of ['hit-corgi', 'hit-vending', 'hit-clock', 'hit-calendar']) expect(await ui.find({ key: k })).toBeUndefined()
+  for (const k of ['hit-corgi', 'hit-vending', 'hit-clock', 'hit-calendar', 'hit-meeting']) expect(await ui.find({ key: k })).toBeUndefined()
   await ui.press({ key: 'hit-mailbox' })
   expect((await ui.find({ key: 'menu-0' }))?.text).toBe('Status')
   await ui.unmount()
@@ -2216,15 +2149,8 @@ test('desktop menus avoid the counter and its YOU sign', () => {
   }
 })
 
-test('the meeting menu stays in the meeting room (no longer over the manager room frame)', () => {
-  for (const c of cases()) {
-    const v = drawVector(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts)
-    const m = v.hits.find(h => h.what === 'meeting')
-    if (!m) continue
-    const boss = v.hits.find(h => h.what === 'corgi')!.room!
-    const at = menuPlace(m, MENU_LABELS('meeting'), [], 'terminal', 1, c.width)
-    expect(at.left + Math.max(...MENU_LABELS('meeting').map(cellWidth)) + 4).toBeLessThanOrEqual(Math.floor(boss.x))
-  }
+test('the meeting table has no click area any more (decor since 2026-11-27)', () => {
+  for (const c of cases()) expect(drawVector(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts).hits.some(h => (h as any).what === 'meeting')).toBe(false)
 })
 
 test('terminal: clicking the pet leaves a line in the button row for about 5 s (the terminal may not show toasts)', async ($, on) => {
@@ -2699,16 +2625,16 @@ test('an Antigravity (agy) status file shows up as a coworker that cannot be mes
   const s = { id: 'agy-c1', kind: 'agy', name: 'wtoffice', mode: 'typing', tool: 'run_command', updatedAt: now - 1000, left: false, addr: 'x' }
   const c = parseStatus(s, now)!
   expect(c.kind).toBe('agy')
-  expect(roster([c], now)).toContain('| wtoffice | — | staff | Antigravity: `python ~/.claude/pixel-office/agy/agy_office.py send wtoffice "…" --from <your name>` (delivered on its next action) |')
+  expect(roster([c], now)).toContain('| wtoffice | — | staff | Antigravity: office_send to=wtoffice (delivered on its next action; an idle one hired into the office tmux is woken) |') // 0.64.3：教工具，不教 Bash
   expect(parseStatus({ ...s, left: true }, now)).toBeUndefined()
   expect(parseStatus({ ...s, kind: 'other' }, now)!.kind).toBeUndefined()
 })
 
-test('a Codex status file shows up as a coworker reached through codex_office.py send', () => {
+test('a Codex status file shows up as a coworker reached through office_send', () => {
   const now = 50_000
   const c = parseStatus({ id: 'codex-t1', kind: 'codex', name: 'kb', mode: 'idle', tool: '', updatedAt: now - 1000, left: false }, now)!
   expect(c.kind).toBe('codex')
-  expect(roster([c], now)).toContain('| kb | — | staff | Codex: `python ~/.claude/pixel-office/codex/codex_office.py send kb "…" --from <your name>` (answers right away when idle) |')
+  expect(roster([c], now)).toContain('| kb | — | staff | Codex: office_send to=kb (answers right away when idle) |')
 })
 
 test('a command written by another AI is labeled with its sender, never as the user', () => {
@@ -2722,7 +2648,7 @@ test('a command written by another AI is labeled with its sender, never as the u
 import { presetInput } from './register'
 
 test('preset file → office_profile input: strings only, empty fields dropped, nothing usable is undefined', () => {
-  expect(presetInput({ title: '實作', role: 'staff', team: 'willy主管辦公室', name: 'impl', junk: 1 })).toEqual({ title: '實作', role: 'staff', team: 'willy主管辦公室', name: 'impl' })
+  expect(presetInput({ title: '實作', role: 'staff', team: '上層主管辦公室', name: 'impl', junk: 1 })).toEqual({ title: '實作', role: 'staff', team: '上層主管辦公室', name: 'impl' })
   expect(presetInput({ title: ' ', team: 3 })).toBeUndefined()
   expect(presetInput('x')).toBeUndefined()
   expect(presetInput(null)).toBeUndefined()
@@ -2854,21 +2780,24 @@ test('office dir: projects.json maps a repo to a relative or absolute dir, other
 })
 
 test('collab skeleton has the six lead.md sections and the manager row', () => {
-  const s = collabSkeleton('willy主管', undefined, '2026-10-31 12:00')
+  const s = collabSkeleton('上層主管', undefined, '2026-10-31 12:00')
   for (const h of ['# 主管', '# 在線', '# 檔案佔用', '# 待使用者裁示', '# 等外部回覆', '# 衝突紀錄']) expect(s).toContain(`\n${h}\n`.slice(s.startsWith(h) ? 1 : 0))
-  expect(s).toContain('| willy主管 | （待填） | — | 2026-10-31 12:00 |')
+  expect(s).toContain('| 上層主管 | （待填） | — | 2026-10-31 12:00 |')
   expect(collabSkeleton('d', 'top', 'x')).toContain('| d | （待填） | top | x |')
 })
 
+// 0.65.3：下面兩則寫的是 Windows 路徑（C:/r）。macOS 上測試引擎把 C:/r 當成相對路徑，前面接上工作資料夾
+// （/…/wt/C:/r/.claude/office），假的 fs.exists／fs.read 對不上，發行測試一直列為「2 條老失敗」。比對前先去掉引擎接上去的前綴，兩個平台都驗得到
+const winPath = (p: string) => p.replace(/\\/g, '/').replace(/^.*?(?=C:\/)/, '')
 test('stepping up writes collab.md only when the office dir exists and collab.md does not', async ($, on) => {
   const writes: Record<string, string> = {}
   const exists = new Set(['C:/r/.claude/office'])
   on('clock.now', () => ({ value: 0 }) as any)
   on('env.get', () => ({ value: 'C:/Users/tester' }))
   on('session.repo', () => ({ value: { root: 'C:/r', remote: null, internal: false } }) as any)
-  on('fs.exists', (_$, e: any) => ({ value: exists.has(e.path.replace(/\\/g, '/')) }) as any)
+  on('fs.exists', (_$, e: any) => ({ value: exists.has(winPath(e.path)) }) as any)
   on('fs.read', () => { throw new Error('missing') })
-  on('fs.write', (_$, e: any) => { writes[e.path.replace(/\\/g, '/')] = e.text; return { value: undefined } as any })
+  on('fs.write', (_$, e: any) => { writes[winPath(e.path)] = e.text; return { value: undefined } as any })
   const out = await $.tool.call({ tool: 'mcp__pixel-office__office_profile', role: 'manager', agent: 'boss' } as any)
   expect(JSON.stringify(out)).toContain('created C:/r/.claude/office/collab.md')
   expect(writes['C:/r/.claude/office/collab.md']).toContain('| boss | （待填） |')
@@ -2896,7 +2825,7 @@ test('the auto checkpoint states only facts: last prompt and how to resume', () 
 test('session end appends an auto checkpoint for a held role after work, and not when nothing was done', async ($, on) => {
   const files: Record<string, string> = { 'C:/r/.claude/office/checkpoints/R.md': '# R 檢查點\n\n## 2026-10-30 10:00 x\n- 下一步：a\n' }
   const exists = new Set(['C:/r/.claude/office', 'C:/r/.claude/office/roles/R.md', 'C:/r/.claude/office/checkpoints/R.md'])
-  const norm = (p: string) => p.replace(/\\/g, '/')
+  const norm = winPath
   on('clock.now', () => ({ value: 1_000_000 }) as any)
   on('env.get', () => ({ value: 'C:/Users/tester' }))
   on('session.id', () => ({ value: 'sid-1' }) as any)
@@ -2997,9 +2926,9 @@ test('the mailbox note tells the model not to resend or write a peer-reply file'
 import { ctxText, heldRole } from './register'
 
 test('heldRole：agent 優先，title 被改成任務名也找得到卡', async () => {
-  const cards = new Set(['willy設計', '主管'])
+  const cards = new Set(['設計主管', '主管'])
   const has = async (n: string) => cards.has(n)
-  expect(await heldRole(['willy設計', '找原檔'], has)).toBe('willy設計')
+  expect(await heldRole(['設計主管', '找原檔'], has)).toBe('設計主管')
   expect(await heldRole(['程式碼整理能力評估', '主管'], has)).toBe('主管') // agent 不是卡名、title 是
   expect(await heldRole(['x', 'y'], has)).toBeUndefined()
   expect(await heldRole([undefined, undefined], has)).toBeUndefined()
@@ -3299,7 +3228,7 @@ test('Claude Code session records are read from the session\'s own CLAUDE_CONFIG
 test('table plate: when table name and manager plate contain each other, show the table name', () => {
   expect(tableLabel('像素辦公室 v2', '像素辦公室 v2 整')).toBe('像素辦公室 v2')
   expect(tableLabel('像素辦公室 v2 整合團隊', '像素辦公室 v2 整')).toBe('像素辦公室 v2 整合團隊')
-  expect(tableLabel('讀書會', '組長')).toBe('讀書會・組長')
+  expect(tableLabel('讀書會', '文書助理')).toBe('讀書會・文書助理')
   expect(tableLabel('X', undefined)).toBe('X')
 })
 
@@ -3372,14 +3301,6 @@ test('office_task: only managers create; parts need who and what; only the owner
   expect(taskOp({ action: 'update', id: def.id, part: 2, state: 'stuck', note: '缺資料' }, boss, 6, def)).toMatchObject({ data: { state: 'stuck', note: '缺資料' } })
   expect(taskOp({ action: 'update', id: def.id, part: 3, state: 'done' }, boss, 6, def)).toContain('part must be')
   expect(taskOp({ action: 'update', id: 'zz', part: 1, state: 'done' }, boss, 6, undefined)).toContain('No such task')
-})
-
-// ---------- 0.62.12 整桌開會 ----------
-import { tableMeetings } from './register'
-
-test('panel reads which tables are in a table meeting and who joins', () => {
-  expect(tableMeetings(JSON.stringify({ meetings: [{ table: 2, topic: '週會', ids: ['a', 'b'], state: 'on' }, { table: 3, topic: 'x', ids: [], state: 'done' }] }))).toEqual([{ table: 2, topic: '週會', ids: ['a', 'b'] }])
-  expect(tableMeetings(undefined)).toEqual([])
 })
 
 import { menuSvg } from './v2panel'
@@ -3568,45 +3489,46 @@ import { resolveTeam } from './register'
 test('0.64.10: office_profile team must be an online manager: exact ListAgents name or name; a unique partial match is accepted; otherwise refused', () => {
   const crew = [
     { id: 'g', name: '接手GUANGUAN', agent: '接手GUANGUAN主管位置', role: 'manager' },
-    { id: 'w', name: 'willy主管', agent: 'willy主管', role: 'manager' },
-    { id: 'd', name: 'willy設計', agent: 'willy設計', role: 'manager' },
+    { id: 'w', name: '示範上層', agent: '示範上層', role: 'manager' },
+    { id: 'd', name: '示範設計', agent: '示範設計', role: 'manager' },
     { id: 's', name: 'GUANGUANx', agent: 'GUANGUANx', role: 'staff' },
   ] as any
   expect(resolveTeam('接手GUANGUAN主管位置', crew)).toEqual({ team: '接手GUANGUAN主管位置' })
   expect(resolveTeam('接手GUANGUAN', crew)).toEqual({ team: '接手GUANGUAN主管位置' })
   expect(resolveTeam('GUANGUAN', crew)).toEqual({ team: '接手GUANGUAN主管位置' })
-  expect((resolveTeam('willy', crew) as any).error).toContain('willy主管, willy設計')
+  expect((resolveTeam('示範', crew) as any).error).toContain('示範上層, 示範設計')
   expect((resolveTeam('GUANGUANx', crew) as any).error).toContain('No online manager')
 })
 const v2table = (id: number, team: string | undefined, extra: Record<string, unknown> = {}) => ({ id, name: `桌${id}`, size: 4, ...(team ? { team } : {}), ...extra }) as any
 
 test('0.64.7: a department lead (manager with own members, team=upper manager) sits at the head of its own table, not at the upper manager table', () => {
-  const top = { id: 'top', plate: 'T', name: 'T', role: 'manager', agent: 'willy主管' }
-  const mate = { id: 'mate', plate: 'O', role: 'staff', team: 'willy主管' }
-  const lead = { id: 'lead', plate: 'D', name: 'D', role: 'manager', agent: 'willy設計', team: 'willy主管' }
-  const a = { id: 'a', plate: 'A', role: 'staff', team: 'willy設計' }
-  const b = { id: 'b', plate: 'B', role: 'staff', team: 'willy設計' }
+  const top = { id: 'top', plate: 'T', name: 'T', role: 'manager', agent: '上層主管' }
+  const mate = { id: 'mate', plate: 'O', role: 'staff', team: '上層主管' }
+  const lead = { id: 'lead', plate: 'D', name: 'D', role: 'manager', agent: '設計主管', team: '上層主管' }
+  const a = { id: 'a', plate: 'A', role: 'staff', team: '設計主管' }
+  const b = { id: 'b', plate: 'B', role: 'staff', team: '設計主管' }
   const people = [top, mate, lead, a, b] as any
-  expect(teamsOf(people).get('willy主管')!.map(p => p.id)).toEqual(['top', 'mate'])
-  expect(teamsOf(people).get('willy設計')!.map(p => p.id)).toEqual(['lead', 'a', 'b'])
+  expect(teamsOf(people).get('上層主管')!.map(p => p.id)).toEqual(['top', 'mate'])
+  expect(teamsOf(people).get('設計主管')!.map(p => p.id)).toEqual(['lead', 'a', 'b'])
   const S = v2empty()
   const { map } = v2assign(S, people, 0)
-  const own = S.tables.find(t => t.team === 'willy設計')!
+  const own = S.tables.find(t => t.team === '設計主管')!
   expect(map.get('lead')).toBe(`t${own.id}.0`)
   expect([map.get('a'), map.get('b')].every(k => k?.startsWith(`t${own.id}.`))).toBe(true)
-  // 自動開的桌照人數加大（最多 8）；使用者建的桌不動
+  // 自動開的桌照人數加大（0.66.0 合併：用本機線的 4／8 桌，0.65.16 D1）；使用者改過的桌不動
+  const c = { id: 'c', plate: 'C', role: 'staff', team: '設計主管' }, d = { id: 'd', plate: 'E', role: 'staff', team: '設計主管' }, e = { id: 'e', plate: 'F', role: 'staff', team: '設計主管' }
   const S2 = v2empty()
-  v2assign(S2, [lead, a] as any, 0)
-  expect(S2.tables[0]).toMatchObject({ auto: true, size: 2 })
-  const { map: m2 } = v2assign(S2, [lead, a, b] as any, 1)
-  expect(S2.tables[0].size).toBe(4)
-  expect([m2.get('lead'), m2.get('a'), m2.get('b')].every(k => k?.startsWith(`t${S2.tables[0].id}.`))).toBe(true)
+  v2assign(S2, [lead, a, b] as any, 0)
+  expect(S2.tables[0]).toMatchObject({ auto: true, size: 4 })
+  const { map: m2 } = v2assign(S2, [lead, a, b, c, d, e] as any, 1)
+  expect(S2.tables[0].size).toBe(8)
+  expect([lead, a, b, c, d, e].every(p => m2.get(p.id)?.startsWith(`t${S2.tables[0].id}.`))).toBe(true)
   S2.tables[0].auto = false
-  S2.tables[0].size = 2
-  v2assign(S2, [lead, a, b] as any, 2)
-  expect(S2.tables[0].size).toBe(2)
+  S2.tables[0].size = 4
+  v2assign(S2, [lead, a, b, c, d, e] as any, 2)
+  expect(S2.tables[0].size).toBe(4)
   // 部門主管底下沒人：照舊是上一層的組員
-  expect(teamsOf([top, mate, lead] as any).get('willy主管')!.map(p => p.id)).toEqual(['top', 'mate', 'lead'])
+  expect(teamsOf([top, mate, lead] as any).get('上層主管')!.map(p => p.id)).toEqual(['top', 'mate', 'lead'])
 })
 
 test('0.63.57: a table still named after the old manager goes to the new manager pinned at its head seat; old group cleared; Codex member sits there too', () => {
@@ -4018,16 +3940,272 @@ test('0.63.58: a full table (no growing past its size): non-members not dragged 
   const oldTeam = (id: string) => staff(id, '舊主管')
   const boss = mgr('b', '新主管'), m1 = staff('m1', '新主管'), m2 = staff('m2', '新主管'), m3 = staff('m3', '新主管')
   const r = v2assign(S, [boss, m1, m2, m3, oldTeam('o1'), oldTeam('o2'), oldTeam('o3')] as any, 0)
-  expect(S.tables).toHaveLength(1)
-  expect(S.tables[0].size).toBe(4) // 不自動加大
+  expect(S.tables[0].size).toBe(4) // 使用者的桌（不是自動開的）不加大
   expect(r.map.get('b')).toBe('t2.0')
   expect(r.map.get('o3')).toBe('t2.3')
   expect([r.map.get('m1'), r.map.get('m2')].sort()).toEqual(['t2.1', 't2.2'])
-  expect(r.map.get('m3')).toMatch(/^o\d+$/) // 沒位子了、也沒人能讓
+  // 0.65.15：沒位子了、也沒人能讓 → 開分桌（原本去辦公區）
+  expect(S.tables).toHaveLength(2)
+  expect(S.tables[1]).toMatchObject({ id: 3, splitOf: 2, part: 2, size: 4, auto: true }) // 協作桌只有 4、8（11/28）：1 人的分桌開 4 人
+  expect(r.map.get('m3')).toBe('t3.0')
   expect(r.map.get('o1')).toMatch(/^o\d+$/)
   expect(r.map.get('o2')).toMatch(/^o\d+$/)
   expect(S.pinBy!.o1.by).toBe('hire')
   expect(S.pinBy!.o3).toEqual({ by: 'drag', at: 0 })
   // 再跑一次不變、不存檔
   expect(v2assign(S, [boss, m1, m2, m3, oldTeam('o1'), oldTeam('o2'), oldTeam('o3')] as any, 1).dirty).toBe(false)
+})
+
+import { verLines } from './register'
+test('0.65.1 office_roster old plugin, four cases: no version / same → nothing; older → one gray line; known problem → its own 🔴 line with the fix; Codex/agy never', () => {
+  const NOW2 = 1_000_000
+  const none = { ...P('n', '沒版'), agent: '沒版' }
+  const same = { ...P('s', '一樣'), agent: '一樣', ver: '0.65.1' }
+  const old = { ...P('o', '舊的'), agent: '舊的', ver: '0.64.3' }
+  const bad = { ...P('b', '壞的'), agent: '社團小幫手', ver: '0.63.54' }
+  const cx = { ...P('c', 'codex'), kind: 'codex' as const, ver: '0.1.0' }
+  expect(verLines([none, same, cx], '0.65.1')).toEqual([])
+  const lines = verLines([none, same, old, bad, cx], '0.65.1')
+  expect(lines).toHaveLength(2)
+  expect(lines[0]).toMatch(/^🔴 社團小幫手: plugin 0\.63\.54 is known broken/)
+  expect(lines[0]).toContain('/reload-plugins')
+  expect(lines[1]).toBe('Older plugin than this one (0.65.1), works but should /reload-plugins when convenient: 舊的 (0.64.3)')
+  const text = roster([none, same, old, bad], NOW2, [], undefined, undefined, '0.65.1')
+  expect(text).toContain('🔴 社團小幫手: plugin 0.63.54 is known broken')
+  expect(roster([none, same], NOW2, [], undefined, undefined, '0.65.1')).not.toMatch(/known broken|Older plugin/)
+})
+
+test('smallfix: the terminal nameplate marks agy with G and Codex with X; a deepseek person gets no mark (0.65.4 known issue)', () => {
+  const crew: Coworker[] = [
+    { id: 'a', name: 'agyone', mode: 'idle', tool: '', isMe: false, role: 'staff', kind: 'agy' },
+    { id: 'x', name: 'codexer', mode: 'idle', tool: '', isMe: false, role: 'staff', kind: 'codex' },
+    { id: 'd', name: 'deepsk', mode: 'idle', tool: '', isMe: false, role: 'staff', kind: 'deepseek' },
+  ]
+  const tags = drawScene(crew, 0, 112, 60).labels.map(l => l.text)
+  expect(tags).toContain('agyone G')
+  expect(tags).toContain('codexer X')
+  expect(tags).toContain('deepsk')
+  expect(tags.some(t => t.startsWith('deepsk') && /[GX]$/.test(t))).toBe(false)
+})
+
+// ---------- 0.65.15 團隊分桌（顧問裁示 團隊分桌-裁示-2026-11-28） ----------
+import { healSplits, SLACK_MS, splitsOf, tableGroup } from './officeV2'
+const team = (n: number, agent = 'B', pre = 's') => [mgr('b', agent), ...Array.from({ length: n - 1 }, (_, i) => staff(`${pre}${i + 1}`, agent))]
+const seatsOf = (r: { map: Map<string, string> }, pre: string) => [...r.map].filter(([, k]) => k.startsWith(pre)).length
+
+test('0.65.15 split: a 12-person team gets an 8-seat auto main (boss at 0) plus a 4-seat split (2); 20 people open (3); second run is stable', () => {
+  const S = v2empty()
+  const P12 = team(12)
+  const r = v2assign(S, P12 as any, 0)
+  expect(S.tables).toHaveLength(2)
+  const [main, sp] = S.tables
+  expect(main).toMatchObject({ team: 'B', auto: true, size: 8 })
+  expect(sp).toMatchObject({ splitOf: main.id, part: 2, size: 4, auto: true })
+  expect(sp.team).toBeUndefined()
+  expect(r.map.get('b')).toBe(`t${main.id}.0`)
+  expect(seatsOf(r, `t${main.id}.`)).toBe(8)
+  expect(seatsOf(r, `t${sp.id}.`)).toBe(4)
+  expect(v2assign(S, P12 as any, 1).dirty).toBe(false)
+  const S2 = v2empty()
+  const r2 = v2assign(S2, team(20) as any, 0)
+  expect(S2.tables.map(t => [t.size, t.part ?? 1])).toEqual([[8, 1], [8, 2], [4, 3]])
+  expect(r2.map.size).toBe(20)
+  expect([...r2.map.values()].every(k => k.startsWith('t'))).toBe(true)
+  expect(splitsOf(S2, S2.tables[0].id).map(t => t.part)).toEqual([2, 3])
+  expect(tableGroup(S2.tables, S2.tables[0].id)).toEqual(S2.tables.map(t => t.id))
+  expect(tableGroup(S2.tables, S2.tables[1].id)).toEqual([S2.tables[1].id])
+})
+
+// 協作桌只有 4、8（顧問「桌子只有 4 和 8」裁示條件 5）：0.65.15 D1 指定的「4→6」改成「4→8」——6 人桌不再存在，自動主桌坐不下就從 4 加大到 8
+test('0.65.15 D1 (4→8 since tables are 4 or 8 only): an auto main table grows 4→8 only when someone has no seat; seat numbers, boss at 0 and pins stay; never shrinks; a user table does not grow', () => {
+  const S = v2empty()
+  S.tables = [v2table(2, 'B', { auto: true })]
+  S.nextId = 3
+  S.seats = { b: { key: 't2.0', seen: 0 }, s1: { key: 't2.1', seen: 0 }, s2: { key: 't2.2', seen: 0 }, s3: { key: 't2.3', seen: 0 } }
+  pinSeat(S, 's2', 't2.2', 'hire', 0)
+  v2assign(S, team(4) as any, 0) // 坐得下：不加大
+  expect(S.tables[0].size).toBe(4)
+  const r = v2assign(S, team(6) as any, 1)
+  expect(S.tables).toHaveLength(1)
+  expect(S.tables[0].size).toBe(8)
+  expect(['b', 's1', 's2', 's3', 's4', 's5'].map(id => r.map.get(id))).toEqual(['t2.0', 't2.1', 't2.2', 't2.3', 't2.4', 't2.5'])
+  expect(S.pins.s2).toBe('t2.2')
+  expect(v2assign(S, team(6) as any, 2).dirty).toBe(false)
+  v2assign(S, team(3) as any, 3)
+  expect(S.tables[0].size).toBe(8) // 不縮小
+  // 使用者開的、改過的（auto 不是 true）：照舊不加大，坐不下開分桌
+  const U = v2empty()
+  U.tables = [v2table(2, 'B')]
+  U.nextId = 3
+  const ru = v2assign(U, team(6) as any, 0)
+  expect(U.tables[0].size).toBe(4)
+  expect(U.tables[1]).toMatchObject({ splitOf: 2, part: 2, size: 4 }) // 分桌只開 4、8
+  expect(seatsOf(ru, 't3.')).toBe(2)
+})
+
+test('0.65.15 D2: the split moves back to the main table after 1 minute of room; someone back within 30s resets the clock; then it is closed and stable', () => {
+  const S = v2empty()
+  const all = team(12)
+  v2assign(S, all as any, 0)
+  const [main, sp] = S.tables
+  const onSplit = ['s8', 's9', 's10', 's11']
+  expect(onSplit.every(id => S.seats[id].key.startsWith(`t${sp.id}.`))).toBe(true)
+  const fewer = all.filter(p => !['s1', 's2', 's3', 's4'].includes(p.id))
+  let r = v2assign(S, fewer as any, 1000)
+  expect(S.slackSince?.[String(sp.id)]).toBe(1000)
+  expect(onSplit.every(id => r.map.get(id)!.startsWith(`t${sp.id}.`))).toBe(true)
+  // 30 秒內 s1 回來：主桌只剩 3 個空位，坐不下 4 人 → 不搬、重新計時
+  r = v2assign(S, [...fewer, all.find(p => p.id === 's1')!] as any, 31000)
+  expect(S.slackSince?.[String(sp.id)]).toBeUndefined()
+  expect(onSplit.every(id => r.map.get(id)!.startsWith(`t${sp.id}.`))).toBe(true)
+  r = v2assign(S, fewer as any, 32000)
+  expect(S.slackSince?.[String(sp.id)]).toBe(32000)
+  r = v2assign(S, fewer as any, 32000 + SLACK_MS - 1)
+  expect(r.map.get('s8')!.startsWith(`t${sp.id}.`)).toBe(true)
+  r = v2assign(S, fewer as any, 32000 + SLACK_MS)
+  expect(onSplit.every(id => r.map.get(id)!.startsWith(`t${main.id}.`))).toBe(true)
+  expect(S.tables.map(t => t.id)).toEqual([main.id])
+  expect(S.slackSince?.[String(sp.id)]).toBeUndefined()
+  expect(v2assign(S, fewer as any, 32000 + SLACK_MS + 1).dirty).toBe(false)
+})
+
+test('0.65.15 D2: a split with a hire-pinned, dragged or reserved person is not moved back or closed', () => {
+  for (const how of ['hire', 'drag', 'reserved'] as const) {
+    const S = v2empty()
+    const all = team(12)
+    v2assign(S, all as any, 0)
+    const [main, sp] = S.tables
+    const k = S.seats.s8.key
+    if (how === 'reserved') (S.reserved ??= {}).s8 = k
+    else pinSeat(S, 's8', k, how, 0)
+    const fewer = all.filter(p => !['s1', 's2', 's3', 's4', 's9', 's10', 's11'].includes(p.id) && (how !== 'reserved' || p.id !== 's8'))
+    for (const t of [1000, 1000 + 2 * SLACK_MS]) v2assign(S, fewer as any, t)
+    expect(S.tables.map(t => t.id)).toEqual([main.id, sp.id])
+    expect(S.slackSince?.[String(sp.id)]).toBeUndefined()
+    if (how !== 'reserved') expect(v2assign(S, fewer as any, 1000 + 3 * SLACK_MS).map.get('s8')).toBe(k)
+  }
+})
+
+test('0.65.15 split: a user-edited split stays when empty; deleting a split stops reopening until the team is offline; a split whose main is gone becomes a plain table', () => {
+  const S = v2empty()
+  const all = team(10)
+  v2assign(S, all as any, 0)
+  const [main, sp] = S.tables
+  expect(v2edit(S, { op: 'edit', id: sp.id, name: '二桌' }).ok).toBe(true)
+  v2assign(S, all.slice(0, 8) as any, 1000)
+  expect(S.tables.map(t => t.id)).toEqual([main.id, sp.id]) // 改過的分桌不收
+  expect(v2tablesOut(S, all as any)[1]).toMatchObject({ name: '二桌', splitOf: main.id })
+  expect(v2edit(S, { op: 'delete', id: sp.id, force: true }).ok).toBe(true)
+  expect(S.noSplit?.[String(main.id)]).toBe(true)
+  const r = v2assign(S, all as any, 2000)
+  expect(S.tables.map(t => t.id)).toEqual([main.id])
+  expect(r.map.get('s9')).toMatch(/^o\d+$/)
+  v2assign(S, [mgr('x', 'X'), staff('x1', 'X')] as any, 3000) // 這隊都下線：noSplit 清掉
+  expect(S.noSplit?.[String(main.id)]).toBeUndefined()
+  // 主桌不在了：分桌變成沒有 team 的普通桌，自動的空了就收
+  const T = v2empty()
+  v2assign(T, all as any, 0)
+  const [m2, s2] = T.tables
+  T.tables = T.tables.filter(t => t !== m2)
+  expect(healSplits(T)).toBe(true)
+  expect(T.tables[0].splitOf).toBeUndefined()
+  expect(T.tables[0].id).toBe(s2.id)
+  v2assign(T, [] as any, 1000)
+  expect(T.tables).toHaveLength(0)
+})
+
+test('0.65.15 split: a new team never takes another team\'s split as its main table', () => {
+  const S = v2empty()
+  v2assign(S, team(10) as any, 0)
+  const sp = S.tables[1]
+  v2assign(S, [...team(10), mgr('c', 'C'), staff('c1', 'C')] as any, 1)
+  expect(S.tables.find(t => t.team === 'C')!.id).not.toBe(sp.id)
+  expect(sp.team).toBeUndefined()
+})
+
+test('0.65.15 split: tablesOut names it 〈main〉（2）, follows renames, takes teamName from the main table and never flags 缺主管', () => {
+  const S = v2empty()
+  const all = team(13)
+  const r = v2assign(S, all as any, 0)
+  const out = v2tablesOut(S, all as any, r.map)
+  expect(out[0]).toMatchObject({ name: 'B團隊', teamName: 'B', noBoss: false })
+  expect(out[1]).toMatchObject({ name: 'B團隊（2）', label: 'B團隊（2）', teamName: 'B', splitOf: S.tables[0].id, part: 2, mainName: 'B團隊', count: 5, noBoss: false })
+  expect(needsBoss(atTable(S.tables[1].id, all as any, r.map))).toBe(true) // 4 人以上沒主管，但分桌不標
+  v2edit(S, { op: 'edit', id: S.tables[0].id, name: '像素組' })
+  expect(v2tablesOut(S, all as any)[1].name).toBe('像素組（2）')
+})
+
+test('0.65.15 split: old office files read without the new fields; new fields round-trip through parseStore', () => {
+  const old = parseStore(JSON.stringify({ tables: [{ id: 2, name: '桌2', size: 4, team: 'B', auto: true }], seats: {}, pins: {}, nextId: 3 }))
+  expect(old.noSplit).toBeUndefined()
+  expect(old.slackSince).toBeUndefined()
+  expect(v2assign(old, team(10) as any, 0).map.size).toBe(10)
+  const back = parseStore(JSON.stringify(old))
+  expect(back.tables.find(t => t.splitOf)).toMatchObject({ splitOf: 2, part: 2 })
+  const nw = parseStore(JSON.stringify({ ...old, noSplit: { 2: true }, slackSince: { 4: 123 } }))
+  expect(nw.noSplit).toEqual({ 2: true })
+  expect(nw.slackSince).toEqual({ 4: 123 })
+})
+
+test('0.65.15 split: when the main table moves to a new manager (retarget), the split follows; its people keep their seats', () => {
+  const S = v2empty()
+  v2assign(S, team(10) as any, 0)
+  const [main, sp] = S.tables
+  const before = S.seats.s9.key
+  retarget(main, 'C')
+  const next = [mgr('c', 'C'), ...team(10).slice(1).map(p => ({ ...p, team: 'C' }))]
+  const r = v2assign(S, next as any, 1000)
+  expect(main.team).toBe('C')
+  expect(S.tables.map(t => t.id)).toEqual([main.id, sp.id])
+  expect(r.map.get('s9')).toBe(before)
+  expect(v2tablesOut(S, next as any, r.map)[1]).toMatchObject({ teamName: 'C', splitOf: main.id })
+})
+
+// ---------- 協作桌只能 4 或 8 人（使用者 11/28；顧問「桌子只有 4 和 8」裁示） ----------
+test('tables 4/8 (condition 1): a user table of 6 with 6 people becomes 8 seats at the front of assign; the 6 keep their seats, nobody moves, auto stays off, a second run is clean; an auto 2-seat split becomes 4', () => {
+  const S = v2empty()
+  S.tables = [v2table(2, undefined, { size: 6 }), v2table(3, 'B', { auto: true }), v2table(4, undefined, { size: 2, auto: true, splitOf: 3, part: 2 })]
+  S.nextId = 5
+  const six = Array.from({ length: 6 }, (_, i) => staff(`u${i}`, ''))
+  for (const [i, p] of six.entries()) pinSeat(S, p.id, `t2.${i}`, 'drag', 0)
+  S.seats = Object.fromEntries(six.map((p, i) => [p.id, { key: `t2.${i}`, seen: 0 }]))
+  const crew = [...six, ...team(5)]
+  const r = v2assign(S, crew as any, 0)
+  expect(S.tables.find(t => t.id === 2)).toMatchObject({ size: 8 })
+  expect(S.tables.find(t => t.id === 2)!.auto).toBeFalsy() // 使用者開的照舊不會被自動改
+  expect(six.map(p => r.map.get(p.id))).toEqual(six.map((_, i) => `t2.${i}`)) // 座號不變、沒人被移出
+  expect(S.tables.every(t => t.size === 4 || t.size === 8)).toBe(true)
+  expect(r.dirty).toBe(true)
+  expect(v2assign(S, crew as any, 1).dirty).toBe(false) // 第二次什麼都不改
+})
+
+test('tables 4/8 (condition 5): a 17-person team gets main 8, split (2) 8, split (3) 4', () => {
+  const S = v2empty()
+  const r = v2assign(S, team(17) as any, 0)
+  expect(S.tables.map(t => [t.size, t.part ?? 1])).toEqual([[8, 1], [8, 2], [4, 3]])
+  expect(r.map.size).toBe(17)
+  expect(v2assign(S, team(17) as any, 1).dirty).toBe(false)
+})
+
+test('tables 4/8 (decision 2, condition 5): an auto split that is full grows 4→8 before a new split opens; seat numbers and pins stay; a user-edited split does not grow', () => {
+  const S = v2empty()
+  v2assign(S, team(12) as any, 0) // 主桌 8＋分桌（2）4
+  const [main, sp] = S.tables
+  expect(sp.size).toBe(4)
+  const before = Object.fromEntries(team(12).map(p => [p.id, S.seats[p.id].key]))
+  pinSeat(S, 's9', S.seats.s9.key, 'hire', 0)
+  const r = v2assign(S, team(13) as any, 1)
+  expect(S.tables).toHaveLength(2) // 沒開分桌（3）
+  expect(sp.size).toBe(8)
+  expect(team(12).map(p => r.map.get(p.id))).toEqual(team(12).map(p => before[p.id])) // 座號不變
+  expect(S.pins.s9).toBe(before.s9) // 釘選照舊有效
+  expect(r.map.get('s12')!.startsWith(`t${sp.id}.`)).toBe(true)
+  expect(main.size).toBe(8)
+  // 使用者改過的分桌（auto 不是 true）：不加大，坐不下照舊開下一張
+  const U = v2empty()
+  v2assign(U, team(12) as any, 0)
+  U.tables[1].auto = false
+  v2assign(U, team(13) as any, 1)
+  expect(U.tables[1].size).toBe(4)
+  expect(U.tables.map(t => t.size)).toEqual([8, 4, 4])
 })

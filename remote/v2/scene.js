@@ -1,5 +1,5 @@
 // 像素辦公室手機版 v2 場景（2026-11-22 從 v2 預覽併進外掛）：上方「協作區」、下方「辦公區」。
-// - 協作區：協作桌可坐 2／4／6／8 人，圍著桌子面對面坐（偶數座位在遠側面向下、奇數在近側面向上，每兩個一欄）；
+// - 協作區：協作桌可坐 4 或 8 人（0.65.19 起，使用者 11/28），圍著桌子面對面坐（偶數座位在遠側面向下、奇數在近側面向上，每兩個一欄）；
 //   同一個主管底下的人自動同桌（伺服器 office.ts 分配）；使用者可以加桌子、改人數、改名、刪除（人事室或點桌牌）
 // - 辦公區：一排左右各一張雙人桌、中間走道（寬螢幕一排更多張），大家都面向下
 // - 座位代號（伺服器給）：協作桌 `t<桌號>.<i>`、辦公區 `o<k>`
@@ -13,9 +13,9 @@
   // 0.63.1：server.ts 傳出時把下面換成 {名字: 內容雜湊}（manifest 是 'manifest.json'），網址帶 ?v= 讓換過的圖重新抓
   const AV = '__ASSET_V__'
   const src = n => A + n + '.png' + (AV[n] ? '?v=' + AV[n] : '')
-  // 角色主視覺（0.63.46）：kv_stand_<角色>（招聘大站姿）、kv_chibi_<角色>（員工卡 Q 版）；還沒交件的先用場景的正面圖暫代。四種角色以外回空字串＝不顯示
+  // 角色主視覺（0.63.46）：kv_stand_<角色>（招聘大站姿）、kv_chibi_<角色>（員工卡 Q 版）；沒有的退回頭像 face_<角色>（0.65.4 起舊的 <角色>_front 已刪）。四種角色以外回空字串＝不顯示
   const KV_SP = ['claude', 'chatgpt', 'gemini', 'deepseek']
-  const kvSrc = (kind, sp) => { if (!KV_SP.includes(sp)) return ''; const n = `kv_${kind}_${sp}`; return src(AV[n] ? n : sp + '_front') }
+  const kvSrc = (kind, sp) => { if (!KV_SP.includes(sp)) return ''; const n = `kv_${kind}_${sp}`; return src(AV[n] ? n : 'face_' + sp) }
   window.PO_KV = { chibi: sp => kvSrc('chibi', sp), stand: sp => kvSrc('stand', sp) }
   // ---------- 尺寸（格） ----------
   const GW = 80, AISLE = 24, SIDE = 10, TOP = 70, BOTTOM = 52
@@ -33,7 +33,9 @@
   const SPZH = { claude: 'Claude', deepseek: 'DeepSeek', chatgpt: 'ChatGPT', gemini: 'Gemini' }
   const SCREEN = { idle: '#6fb7e0', typing: '#8fe4ff', thinking: '#a9b6ff', reading: '#b5e8c8', waiting: '#ffb35c', blocked: '#ff7a7a', done: '#9be59b' }
   const ICON = { waiting: 'hand', thinking: 'think', reading: 'book', done: 'done', blocked: 'error' }
-  const SIZES = [2, 4, 6, 8]
+  // 協作桌人數選項（0.65.2）：伺服器的 tableSizes（V2_TABLES 讀出來的、只留 4、8）；舊伺服器沒有這個欄位才用 4／8
+  const SIZES0 = [4, 8] // 協作桌只能 4 或 8 人（使用者 11/28）
+  const sizesNow = () => (st && Array.isArray(st.tableSizes) && st.tableSizes.length && st.tableSizes.every(n => Number.isInteger(n) && n > 0) ? st.tableSizes : SIZES0)
   // 這個人長什麼樣：座位上、走動的全身圖、清單頭像（關係圖、人事室、桌子成員、開會名單）全部只用這一支（0.64.9，jacky 11-28「改成跟座位相同的頭貼」）。
   // 以後同一種 AI 出換皮角色，只改這裡，兩邊自動一致。桌上的 AI 商標（logo_）照 AI 種類，不走這支。
   // 0.63.60（美術 A #15）曾讓清單上的 Claude 員工照 id 輪四張臉，跟座位上的不一樣，還會被當成 agy／Codex
@@ -46,8 +48,7 @@
   const img = {}
   const NAMES = ['desk', 'desk_over', 'desk_chairs', 'floor_tile', 'wall_tile', 'meeting', 'window_day', 'window_night', 'bookshelf', 'hydrangea', 'credenza', 'clock', 'calendar',
     'copier', 'mailbox', 'vending', 'runner', 'plant', 'sofa_set', 'water_cooler', 'whiteboard', 'floor_lamp', 'icon_hand', 'icon_think', 'icon_book', 'icon_done', 'icon_error', 'icon_star',
-    'chair_back', 'logo_claude', 'logo_chatgpt', 'logo_gemini', 'logo_deepseek', 'boss_chair',
-    ...['claude', 'deepseek', 'chatgpt', 'gemini'].flatMap(s => [`${s}_front`, `${s}_back`])]
+    'chair_back', 'logo_claude', 'logo_chatgpt', 'logo_gemini', 'logo_deepseek']
   const loadImg = n => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src(n) }).then(i => { img[n] = i; if (i) indexFull(n, i) })
   // 開卡卡頓：原本 fullFrames 每次重畫、每人好幾次都把幾百個圖名用正規式篩一遍再排序。改成圖載到時放進「物種｜方向｜動作」索引（照格號排好），
   // fullFrames 的結果也快取，只有全身圖新進來才清
@@ -60,20 +61,20 @@
   }
   // 全身角色圖：manifest 裡有登記的 full_<species>_<facing>_<pose>_<frame> 才載入
   // pose：stand／walk／sit（sit 1、2＝打字中兩格）／paper、letter（拿紙、拿信站姿，之後出差動作用）
-  // 新規格（448×512）另有 type（打字 4 格）、rise（起立 4 格）、sitdown（坐下 4 格）
+  // 新規格（448×512，見 docs/designs/character-redraw.md）另有 type（打字 4 格）、rise（起立 4 格）、sitdown（坐下 4 格）
   const FULL_RE = /^full_([a-z]+)_(up|down|left|right)_(stand|walk|sit|type|rise|sitdown|paper|letter)_(\d+)$/
-  // 專用桌子圖（build_tables.py）：manifest 有 tables_geom 才載入 ctable4／6／8、office2 與各自的 _over、_chairs
-  // （_over、_chairs 沒有登記在 manifest 的大小表裡，以 tables_geom 有這張桌子為準；載不到的 art() 會退回拼接版）
-  const tableImgs = j => Object.keys(j.tables_geom || {}).flatMap(n => [n, n + '_over', ...(n.startsWith('ctable') ? [n + '_chairs'] : [])])
+  // 專用桌子圖（build_tables.py）：manifest 有 tables_geom 才載入 ctable4／8、office2 與各自的 _over
+  // （_over 沒有登記在 manifest 的大小表裡，以 tables_geom 有這張桌子為準；載不到的 art() 會退回拼接版）。
+  // 0.65.2：舊的近側正面椅子 ctableN_chairs.png 刪了（近側一律是 chair_back 每格畫），不再組 _chairs
+  const tableImgs = j => Object.keys(j.tables_geom || {}).flatMap(n => [n, n + '_over'])
   // 分三批載（0.62.17：原本等 246 張全部載完才畫，慢網路要十幾秒）：
   // 第一批＝地板、牆、桌子（版面要靠桌子圖算，載完才第一次畫）；第二批＝角色；第三批＝擺設、圖示、標誌。
   // 前一批載完才開始下一批（不搶頻寬）；後兩批每到幾張就補畫一次。圖是 onload 之後才放進 img，沒到的就不畫（不會有破圖）
   // 桌子圖很大（一張 0.5～1.4 MB）：第一批只載用得到的尺寸（辦公桌、4 人桌＝2 人桌縮放要用、現在有的桌子），其他尺寸新增那種桌子時才載（needTables）；
-  // 有椅背圖（chair_back）就用不到 _chairs，椅背圖沒載到才補載
   const T1 = ['floor_tile', 'wall_tile', 'desk', 'desk_over', 'desk_chairs', 'chair_back']
-  const T2 = [...['claude', 'deepseek', 'chatgpt', 'gemini'].flatMap(s => [`${s}_front`, `${s}_back`]), ...NAMES.filter(n => /^icon_/.test(n))] // 狀態圖示（舉手等你）很小又重要，跟角色一起
+  const T2 = NAMES.filter(n => /^icon_/.test(n)) // 狀態圖示（舉手等你）很小又重要，跟角色（下面的 FULL_NOW）一起
   const T3 = NAMES.filter(n => !T1.includes(n) && !T2.includes(n))
-  const PER_FRAME = n => /^(icon_|logo_)/.test(n) || n === 'boss_chair' // 每格現畫的；其他（擺設、椅背）在底圖裡，要重做圖層
+  const PER_FRAME = n => /^(icon_|logo_)/.test(n) // 每格現畫的；其他（擺設、椅背）在底圖裡，要重做圖層
   let tier1 = false, refreshT = 0, needLayers = false
   const later = (n, layer) => loadImg(n).then(() => {
     if (!img[n]) return
@@ -91,15 +92,23 @@
     return j
   })
   const asked = new Set()
-  const tableSet = n => M && M.tables_geom && M.tables_geom[n] ? [n, n + '_over', ...(n.startsWith('ctable') && !img.chair_back && asked.has('chair_back') ? [n + '_chairs'] : [])] : []
-  const tablesFor = j => ['office2', 'ctable4', ...new Set(((j && j.tables) || []).map(t => 'ctable' + t.size))].flatMap(tableSet)
+  const tableSet = n => M && M.tables_geom && M.tables_geom[n] ? [n, n + '_over'] : []
+  // 每張桌子實際用哪張桌圖（tableArt 同一套）：舊伺服器送來的 6 人桌要載 ctable8，不然沒有 8 人桌時圖不會載（e2e 抓到的）
+  const tableKey = size => {
+    const has = Object.keys((M && M.tables_geom) || {}).map(k => /^ctable(\d+)$/.exec(k)).filter(Boolean).map(m => +m[1]).sort((a, b) => a - b)
+    const n = has.includes(size) ? size : has.find(x => x >= size)
+    return n ? 'ctable' + n : null
+  }
+  const tablesFor = j => ['office2', 'ctable4', ...new Set(((j && j.tables) || []).map(t => tableKey(t.size)).filter(Boolean))].flatMap(tableSet)
   const firstState = new Promise(r => PO().onState(r))
   const ready = manifest.then(() => firstState).then(j => { const ns = [...T1, ...(M.far_chair ? ['far_chair', 'boss_chair_front'] : []), ...tablesFor(j)]; ns.forEach(n => asked.add(n)); return Promise.all(ns.map(loadImg)) }).then(() => { tier1 = true })
   // 之後才出現的桌子尺寸：先用拼接版畫，圖到了重做圖層
   function needTables() { if (!tier1) return; for (const n of tablesFor(st)) if (!asked.has(n)) { asked.add(n); later(n, true) } }
   // 角色：第二批只載坐、站、打字（一打開就看得到的）；走路、起立、坐下（有人換位子才用到，沒載到先用站姿）跟第三批一起
   const FULL_NOW = /_(sit|stand|type)_\d+$/
-  ready.then(() => manifest).then(j => Promise.all([...T2, ...Object.keys(j).filter(k => FULL_RE.test(k) && FULL_NOW.test(k))].map(n => later(n, false)))
+  // 工作圖（0.65.10，顧問 工作圖上線-裁示）：坐定以後畫的人物層 work_<角色>_<方向>_<sit|0..3>、遠側桌面層 _desk、Gemini 投影 _holo；跟坐姿同一批載
+  const WORK_RE = /^work_[a-z]+_(up|down)_(sit|\d)(_desk|_holo)?$/
+  ready.then(() => manifest).then(j => Promise.all([...T2, ...Object.keys(j).filter(k => (FULL_RE.test(k) && FULL_NOW.test(k)) || WORK_RE.test(k))].map(n => later(n, false)))
     .then(() => Promise.all([...T3.filter(n => !asked.has(n)).map(n => later(n, !PER_FRAME(n))), ...Object.keys(j).filter(k => FULL_RE.test(k) && !FULL_NOW.test(k)).map(n => later(n, false))])))
   const ar = n => (M && M[n] ? M[n].h / M[n].w : 1)
   const tableW = cols => (CAP_PX + (cols - 1) * COL_PX + RIGHT_PX) * U
@@ -111,19 +120,18 @@
     const g = M && M.tables_geom && M.tables_geom[name]
     if (!g || !img[name] || !img[name + '_over'] || !g.cols.length) return null
     let u
-    if (g.cols.length >= 2) u = STD_SPACING / ((g.cols[g.cols.length - 1].cx - g.cols[0].cx) / (g.cols.length - 1))
-    else { // 只有一欄（2 人桌）：讓筆電背蓋跟 4 人桌的一樣寬
-      const a4 = name !== 'ctable4' && art('ctable4'); if (!a4) return null
-      const lw = c => c.lid[2] - c.lid[0]
-      u = lw(a4.g.cols[0]) * a4.u / lw(g.cols[0])
-    }
+    if (g.cols.length < 2) return null // 0.65.19：協作桌只有 4、8 人（都是多欄）；只有一欄的桌圖不用
+    u = STD_SPACING / ((g.cols[g.cols.length - 1].cx - g.cols[0].cx) / (g.cols.length - 1))
     return { name, g, u, w: g.w * u, h: g.h * u }
   }
   // 2 人桌：第一版畫得太深（約 4 人桌兩倍），v2（2026-11-22 美術）桌深接近 4 人桌才用；太深就退回拼接
-  const tableArt = size => { const a = art('ctable' + size); return a && (size !== 2 || a.h < 1.3 * ((art('ctable4') || { h: GH }).h)) ? a : null }
+  // 桌圖：有這個大小的就用；沒有（新頁面配還沒重開的舊伺服器，送來 2、6 人桌）就用「座位數不少於它」的最小那張：2→ctable4、6→ctable8（顧問「桌子只有 4 和 8」條件 2）
+  const tableArt = size => { const k = tableKey(size); return k ? art(k) : null }
 
   // ---------- 版面 ----------
   let L = null
+  /** 協作桌的順序（0.65.15）：照 id，分桌接在主桌後面（照 part）；面板 v2panel.ts 同一套 */
+  const tableOrder = (a, b) => ((a.splitOf ?? a.id) - (b.splitOf ?? b.id)) || ((a.part ?? 1) - (b.part ?? 1)) || (a.id - b.id)
   /** tables：伺服器給的協作桌；officeNeed：辦公區要幾個座位 */
   function plan(cw, tables, officeNeed) {
     // 辦公桌：有專用圖就用它的寬高（雙人桌），沒有就用 4 人桌上半張
@@ -131,7 +139,7 @@
     const maxCols = Math.max(2, Math.min(8, Math.floor((cw / 2 - 2 * SIDE + AISLE) / (DW + AISLE))))
     const desksNeed = Math.ceil(officeNeed / 2)
     let cols = Math.max(2, Math.min(maxCols, desksNeed)) // 人少時一排少放幾張、整個場景放大
-    const tts = [...tables].sort((a, b) => a.id - b.id).map(t => { const a = tableArt(t.size), c = t.size / 2; return { ...t, cols: c, art: a, w: a ? a.w : tableW(c), h: a ? a.h : GH } })
+    const tts = [...tables].sort(tableOrder).map(t => { const a = tableArt(t.size), c = t.size / 2; return { ...t, cols: c, art: a, w: a ? a.w : tableW(c), h: a ? a.h : GH } })
     // 場景寬：辦公區一排的寬、最寬的協作桌，至少跟原本手機版一樣寬（兩張 4 人桌並排＋中央走道）
     const w4 = (tableArt(4) || { w: GW }).w
     const widthOf = c => Math.max(2 * SIDE + c * DW + (c - 1) * AISLE, ...tts.map(t => t.w + 2 * SIDE), 2 * SIDE + 2 * Math.max(GW, w4) + AISLE)
@@ -313,9 +321,12 @@
 
   // ---------- 動線（全身角色走路用；座標＝格，錨點＝腳底中心） ----------
   // 路線只走水平／垂直：站點 → 自己那條橫走道 →（換排就走一條上下都沒擋到的直走道）→ 對方的橫走道 → 對方站點
-  // 橫走道：遠側座位在桌子上緣往上 16 格、近側在桌子下緣往下 16 格；底部家具在最後一排辦公桌下方
+  // 橫走道：遠側座位在桌子上緣往上 LANE_FAR 格、近側在桌子下緣往下 LANE_NEAR 格（walk-lane：16 → 8，顧問裁示「設定同一頁與走道」第 5 項）；底部家具在最後一排辦公桌下方
+  // 走道靠近桌子以後，走在遠側走道的人會在那排坐著的人後面：畫完走路的人再把前面那排補畫回去（occludeWalker）
   // 直走道：左右牆邊、各排桌子之間的空隙；挑上下兩條橫走道之間都沒穿過桌子（含遠側的人頭）的那條裡最近的
   const SIT_H = 25.5, STAND_H = 36
+  const OCC_HALF = 20 // 照腳的高度排前後：補畫範圍左右各幾格（比最寬的角色寬）
+  const LANE_FAR = 8, LANE_NEAR = 8 // 橫走道離桌子上緣／下緣幾格（站的位置在上緣 −2、下緣 +3）
   // 拉椅子（使用者 2026-11-24：「入座前椅子應該往後退，起立後再靠回去；入座或起立都從椅子的左邊過去」）：
   // 只有近側有單獨的椅背圖（chair_back）能動；遠側椅子畫在桌圖裡，等單獨的椅子圖再接，先照舊。
   // 起立：人和椅子一起往後 PULL_K×椅高 →（原地）站起來 → 往左走到椅子左邊 → 椅子靠回去；入座倒過來
@@ -324,12 +335,13 @@
   // 左上角＝（cx − 176×s + dx, 背蓋上緣 − 255×s + dy），s＝kb×倍率，kb＝背蓋寬 ÷ 162。倍率、dx、dy 是 mg2 逐座量的補正（原圖 px）
   // 椅子實際範圍在畫布 (67,156)–(278,351)；往後拉 FAR_PULL 畫布 px（往上）
   const FAR_FIX = {
-    ctable2: [[1.105, 8, 2]], ctable4: [[1, 0, 0], [1.035, 8, 3]], ctable6: [[1.04, 1, 4], [1.06, 3, 5], [1.03, 4, 3]],
+    // 0.65.19 新 ctable4＝8 人桌中間兩欄，補正沿用 8 人桌第 2、3 欄（美術 README）；沒有 2、6 人桌了
+    ctable4: [[1.04, 3, 2], [1.025, 2, 0]],
     ctable8: [[1.045, 2, 2], [1.04, 3, 2], [1.025, 2, 0], [1.035, 2, 2]], office2: [[1.04, 4, 0], [1.04, 8, 0]],
   }
   // 主管高背椅比員工椅寬（v3：x 27～324），主管進出要從它的左緣外面走：左緣照圖實際畫到的地方算（inkLeft），換圖不用改數字
   const FAR_BOX = [67, 156, 278, 351], FAR_PULL = 50
-  // 主管坐在高背椅（遠側）時，名牌、開會泡泡、信封往上移，不壓椅背頂邊（主管 2026-11-24）
+  // 主管坐在高背椅（遠側）時，名牌、信封往上移，不壓椅背頂邊（主管 2026-11-24）
   const BOSS_LIFT = 2
   const bossLift = (s, p) => (s && s.far && s.chair && p && p.role === 'manager' && img.far_chair && img.boss_chair_front ? BOSS_LIFT : 0)
   const inkMemo = new Map()
@@ -342,25 +354,20 @@
     for (let i = 3; i < d.length; i += 4) if (d[i] > 0) l = Math.min(l, ((i - 3) / 4) % c.width)
     inkMemo.set(im, l); return l
   }
-  const MEET = {
-    door: [0.88, 0.86], lane: 0.91,
-    seats: [{ x: 0.28, y: 0.64, facing: 'down' }, { x: 0.66, y: 0.64, facing: 'down' }, { x: 0.30, y: 0.82, facing: 'up' }, { x: 0.64, y: 0.82, facing: 'up' }],
-    side: [0.16, 0.80],
-  }
   const blockRects = () => [
     ...L.tables.map(t => ({ x0: t.x - 1, x1: t.x + t.w + 1, y0: t.y - 22, y1: t.y + t.h + 2 })),
     ...L.desks.map(d => ({ x0: d.x - 1, x1: d.x + d.w + 1, y0: d.y - 22, y1: d.y + d.h + 2 })),
   ]
   const motion = {
-    SIT_H, STAND_H,
+    SIT_H, STAND_H, LANE_FAR, LANE_NEAR,
     layerOf(p) { return p.pose === 'sit' || p.phase ? 'seat' : 'top' },
     /** 座位的錨點：sit、stand（腳底中心＋面向）、lane（這個座位出入的橫走道 y） */
     anchors(key) {
       const s = seatXY(key); if (!s) return null
       // sit.y＝腳底線（新圖照它對腳）；舊圖底緣在 top＋SIT_H，畫的時候往上補 d0
       const sy = s.feet != null ? s.feet : s.top + SIT_H, d0 = sy - (s.top + SIT_H)
-      if (s.far) return { seat: key, far: true, x: s.cx, d0, sit: { x: s.cx, y: sy, facing: 'down' }, stand: { x: s.cx, y: s.gp.y - 2, facing: 'down' }, lane: s.gp.y - 16 }
-      return { seat: key, far: false, x: s.cx, d0, sit: { x: s.cx, y: sy, facing: 'up' }, stand: { x: s.cx, y: s.gp.y + s.H + 3, facing: 'up' }, lane: s.gp.y + s.H + 16 }
+      if (s.far) return { seat: key, far: true, x: s.cx, d0, sit: { x: s.cx, y: sy, facing: 'down' }, stand: { x: s.cx, y: s.gp.y - 2, facing: 'down' }, lane: s.gp.y - LANE_FAR }
+      return { seat: key, far: false, x: s.cx, d0, sit: { x: s.cx, y: sy, facing: 'up' }, stand: { x: s.cx, y: s.gp.y + s.H + 3, facing: 'up' }, lane: s.gp.y + s.H + LANE_NEAR }
     },
     deskRects: () => [...L.tables.map(t => ({ x: t.x, y: t.y, w: t.w, h: t.h })), ...L.desks.map(d => ({ x: d.x, y: d.y, w: d.w, h: d.h }))],
     lanes() {
@@ -382,22 +389,11 @@
     },
     spots() {
       const it = n => items.find(i => i.name === n)
-      const out = {}, first = L.tables.length ? L.collabTop - 16 : L.officeTop - 16
-      const meet = it('meeting')
-      if (meet) out.meeting = { x: meet.x + meet.w + 2, y: meet.y + meet.h * MEET.door[1], facing: 'left', lane: first }
+      const out = {}
       for (const [k, n] of [['printer', 'copier'], ['mailbox', 'mailbox'], ['vending', 'vending']]) {
         const f = it(n); if (f) out[k] = { x: f.x + f.w / 2, y: f.y + 2, facing: 'down', lane: L.spotLane }
       }
       return out
-    },
-    meetSeat(i) { const m = items.find(t => t.name === 'meeting'), s = MEET.seats[i]; return { x: m.x + m.w * s.x, y: m.y + m.h * s.y, facing: s.facing } },
-    meetRoute(i) {
-      const m = items.find(t => t.name === 'meeting'), P = (fx, fy) => ({ x: m.x + m.w * fx, y: m.y + m.h * fy })
-      const out = motion.spots().meeting, inDoor = P(MEET.door[0], MEET.door[1]), lane = m.y + m.h * MEET.lane, seat = motion.meetSeat(i)
-      const pts = [{ x: out.x, y: out.y }, inDoor, { x: inDoor.x, y: lane }]
-      if (MEET.seats[i].facing === 'down') { const sx = m.x + m.w * MEET.side[i]; pts.push({ x: sx, y: lane }, { x: sx, y: seat.y }) } else pts.push({ x: seat.x, y: lane })
-      pts.push({ x: seat.x, y: seat.y })
-      return pts.filter((p, k) => k === 0 || p.x !== pts[k - 1].x || p.y !== pts[k - 1].y)
     },
     route(a, b) {
       const pts = [{ x: a.x, y: a.y }, { x: a.x, y: a.lane }]
@@ -571,10 +567,8 @@
       if (t.art) { // 專用協作桌圖：底圖、桌面前景、近側椅子前景三層同位置
         const n = t.art.name
         b.drawImage(img[n], t.x, t.y, t.w, t.h); f.drawImage(img[n + '_over'], t.x, t.y, t.w, t.h)
-        // 近側椅子：有背面圖就每個近側座位疊一張背面（蓋住桌圖裡的正面椅子與坐著的人的下半身）；沒有就用原本切出來的正面椅子
-        // 有背面圖就每格現畫（拉椅子會動），見 draw() 的 drawChairs
-        if (img.chair_back) { /* 每格畫 */ }
-        else if (img[n + '_chairs']) c.drawImage(img[n + '_chairs'], t.x, t.y, t.w, t.h)
+        // 近側椅子：每個近側座位疊一張背面 chair_back（蓋住桌圖裡的正面椅子與坐著的人的下半身），每格現畫（拉椅子會動），見 draw() 的 drawChairs。
+        // 0.65.2：舊的 _chairs 退路拿掉了；chair_back 載不到時近側只剩桌圖裡畫的椅子
         continue
       }
       drawTable(b, img.desk, t.x, t.y, t.cols)
@@ -627,7 +621,8 @@
     if (!fr.length && pose === 'walk') return fullFrames(sp, facing, 'stand')
     return fr.length ? { fr, mirror } : null
   }
-  const hasFull = sp => !!(fullFrames(sp, 'down', 'sit') && fullFrames(sp, 'up', 'sit') && fullFrames(sp, 'down', 'stand'))
+  // 0.65.10 起坐姿 sit／type 換成工作圖（work_*），舊的刪了：有站姿、而且有坐姿或坐下動作就算載到
+  const hasFull = sp => !!(fullFrames(sp, 'down', 'stand') && (fullFrames(sp, 'down', 'sit') || fullFrames(sp, 'down', 'sitdown')))
   // 新規格：畫布 448×512、1 格＝12.8 px、腳底在 (224, 500)；手機版 assets 存成一半（224×256，見 assets/import_characters.py），照圖寬換算。走 2.84 格換一格
   const NEW_W = 448, NEW_H = 512, NEW_PX = 12.8, NEW_AX = 224, NEW_AY = 500, STRIDE = 2.84
   const isNew = im => !!im && im.width * NEW_H === im.height * NEW_W && im.width >= NEW_W / 2
@@ -639,7 +634,10 @@
     const ph = q.phase === 'rise' ? hasPose(sp, q.facing, 'rise') : q.phase === 'settle' ? hasPose(sp, q.facing, 'sitdown') : null
     if (ph) { pose = q.phase === 'rise' ? 'rise' : 'sitdown'; idx = Math.min(ph.fr.length - 1, Math.floor((q.k || 0) * ph.fr.length)) }
     else if (q.typing && hasPose(sp, q.facing, 'type')) { pose = 'type'; idx = tick }
-    const f = fullFrames(sp, q.facing, pose) || fullFrames(sp, 'down', pose === 'sit' ? 'sit' : 'stand'); if (!f) return
+    let f = fullFrames(sp, q.facing, pose)
+    // 坐著跟椅子一起移動（pull／push）：舊 sit 圖刪了（0.65.10），用坐下動作的最後一格（坐定的樣子、沒有設備；入座過渡不畫設備）
+    if (!f && pose === 'sit') { const sd = hasPose(sp, q.facing, 'sitdown'); if (sd) { f = sd; idx = sd.fr.length - 1 } }
+    f = f || fullFrames(sp, 'down', pose === 'sit' ? 'sit' : 'stand'); if (!f) return
     if (pose === 'walk' && q.dist != null && isNew(f.fr[0])) idx = Math.floor(q.dist / STRIDE)
     const im = f.fr[idx % f.fr.length]
     let w, h, x0, y0
@@ -649,7 +647,7 @@
     else g.drawImage(im, q.x + x0, y0, w, h)
   }
   /** 這個人坐在這個方向時是不是新規格（新圖不剪，交給椅子圖層遮） */
-  const newSit = (sp, facing) => { const f = fullFrames(sp, facing, 'sit'); return !!(f && isNew(f.fr[0])) }
+  const newSit = (sp, facing) => { const f = fullFrames(sp, facing, 'sit') || fullFrames(sp, facing, 'sitdown'); return !!(f && isNew(f.fr[0])) }
   function movers(now, layer, far) {
     const out = []
     for (const tr of trips.values()) {
@@ -662,28 +660,87 @@
     return out.sort((a, b) => a.q.y - b.q.y)
   }
   const walking = id => { const tr = trips.get(id); if (!tr) return false; const q = motion.pose(tr, Date.now()); return q.pose !== 'sit' || !!q.phase }
+  // ---------- 工作圖（0.65.10）：坐定以後的人物層、遠側桌面層、Gemini 投影 ----------
+  // 跟新規格人物同一個畫布（448×512、腳底 224,500；存半尺寸），照坐點（腳底線）放；打字、思考播 0..3，其他狀態用 sit（＝第 0 格，待機靠狀態燈分辨）
+  // 思考也播（使用者 11/28：「思考的時候，也放工作動畫」）；頭上的思考泡泡照舊，狀態燈照舊亮著不閃（打字才閃）
+  const ANIM_MODES = new Set(['typing', 'thinking'])
+  const workFrame = p => (ANIM_MODES.has(p.mode) ? frame % 4 : 'sit')
+  const workImg = (sp, facing, f, suf = '') => img[`work_${sp}_${facing}_${f}${suf}`]
+  const holoAlpha = () => (M && typeof M.work_holo_alpha === 'number' ? M.work_holo_alpha : 0.5)
+  // 狀態燈（顧問第 11 點，必做）：工作中（打字、思考、讀檔）亮，打字時閃；坐著待機不亮；空位、走路、入座過渡不畫。
+  // 位置＝manifest 的 work_lights[角色][方向]（以腳底為原點的場景格），面板（v2panel.ts）用同一份
+  const WORKING = new Set(['typing', 'thinking', 'reading'])
+  let frameLog = { work: [], lights: [], frames: [] } // e2e 用：這一格畫了工作圖、狀態燈的座位；frames＝每位畫的是工作圖第幾格（PO_SCENE.frameLog）
+  function drawLight(k, p, sp, a, dy, blink) {
+    const L0 = M && M.work_lights && M.work_lights[sp] && M.work_lights[sp][a.facing]; if (!L0) return
+    const on = WORKING.has(p.mode)
+    frameLog.lights.push({ seat: k, on })
+    if (!on || (p.mode === 'typing' && blink)) return
+    const x = a.x + L0[0], y = a.y + dy + L0[1]
+    g.fillStyle = '#1e2433'; g.beginPath(); g.arc(x, y, 0.75, 0, 7); g.fill()
+    g.fillStyle = '#4ade80'; g.beginPath(); g.arc(x, y, 0.5, 0, 7); g.fill()
+  }
+  // 效能（0.65.10 量到）：桌面層、投影整張 224×256 只有一小塊有像素，照整張畫每格多約 10 ms（160 人）。
+  // 第一次用到時找出不透明的框（離屏 canvas 掃一次 alpha），之後只畫那一塊；畫出來的像素一樣
+  const inkBoxes = new WeakMap()
+  function inkBox(im) {
+    let b = inkBoxes.get(im); if (b) return b
+    try {
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0)
+      const d = x.getImageData(0, 0, im.width, im.height).data
+      let x0 = im.width, y0 = im.height, x1 = -1, y1 = -1
+      for (let y = 0; y < im.height; y++) for (let i = 0; i < im.width; i++) if (d[(y * im.width + i) * 4 + 3]) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y }
+      b = x1 < 0 ? { w: 0 } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }
+    } catch { b = { x: 0, y: 0, w: im.width, h: im.height } }
+    inkBoxes.set(im, b); return b
+  }
+  function drawWork(im, a, dy = 0, alpha = 1) {
+    if (!im) return
+    const b = inkBox(im); if (!b.w) return
+    const W0 = NEW_W / NEW_PX, H0 = NEW_H / NEW_PX, sx = W0 / im.width, sy = H0 / im.height
+    if (alpha !== 1) { g.save(); g.globalAlpha = alpha }
+    g.drawImage(im, b.x, b.y, b.w, b.h, a.x - NEW_AX / NEW_PX + b.x * sx, a.y + dy - NEW_AY / NEW_PX + b.y * sy, b.w * sx, b.h * sy)
+    if (alpha !== 1) g.restore()
+  }
+  /** 遠側桌面層＋Gemini 投影：畫在桌子 _over 之後（顧問第 11 點圖層順序第 5 層） */
+  function drawDeskLayers(seats, geo) {
+    for (const [k, p] of seats) {
+      const s = geo.get(k); if (!s || !s.far || walking(p.id)) continue
+      const sp = p.species || 'claude', a = motion.anchors(k).sit, f = workFrame(p), dy = bumpOf(p.id).dy
+      if (!workImg(sp, a.facing, 'sit')) continue
+      drawWork(workImg(sp, a.facing, f, '_desk'), a, dy)
+      drawWork(workImg(sp, a.facing, f, '_holo'), a, dy, holoAlpha())
+      drawLight(k, p, sp, a, dy, Math.floor(Date.now() / 450) % 2) // 遠側狀態燈：第 6 層
+    }
+  }
   function drawSeated(key, p, s, bob) {
-    const sp = faceOf(p)
-    if (!hasFull(sp)) return drawChar(p, s, bob)
+    const sp = faceOf(p) // 0.64.9：座位、走動、清單頭像同一支
+    if (!hasFull(sp)) return // 人物圖（第二批 FULL_NOW）還沒載到：先不畫這個人，載到 later() 會補畫（0.65.4 起沒有舊的 <角色>_front／_back 可退）
     if (walking(p.id)) return
     const an = motion.anchors(key), a = an.sit, nu = newSit(sp, a.facing)
+    if (workImg(sp, a.facing, 'sit')) { // 工作圖：近側投影在人後面（頭擋住投影），人物層；遠側的桌面層、投影在 drawDeskLayers
+      const f = workFrame(p), b = bumpOf(p.id)
+      // 近側鞋底遮罩（椅子 v6 README、顧問條件 5）：近側的人剪到椅背圖的下緣（back.y＋back.h），鞋底不露出椅子畫布外；面板 v2panel.ts 用同一個範圍
+      const shoe = !s.far && s.back ? s.back.y + s.back.h : null
+      if (shoe != null) { g.save(); g.beginPath(); g.rect(0, 0, L.w, shoe); g.clip() }
+      if (!s.far) drawWork(workImg(sp, a.facing, f, '_holo'), a, b.dy, holoAlpha())
+      drawWork(workImg(sp, a.facing, f), a, b.dy)
+      if (b.glow) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = b.glow; drawWork(workImg(sp, a.facing, f), a, b.dy); g.restore() }
+      if (shoe != null) g.restore()
+      frameLog.work.push(key); frameLog.frames.push({ seat: key, f })
+      if (!s.far) drawLight(key, p, sp, a, b.dy, Math.floor(Date.now() / 450) % 2) // 近側狀態燈：第 8 層（椅背之前）
+      return
+    }
     // 打字中：新規格正面、背面都播 type_0..3（每 140ms 一格、不再上下晃）；舊圖照舊：正面坐姿有第 1、2 格就輪流播，加上下晃
-    const typeNew = p.mode === 'typing' && !!hasPose(sp, a.facing, 'type')
-    const typing = !typeNew && p.mode === 'typing' && a.facing === 'down' && (fullFrames(sp, 'down', 'sit') || { fr: [] }).fr.length >= 3
+    const typeNew = ANIM_MODES.has(p.mode) && !!hasPose(sp, a.facing, 'type')
+    const typing = !typeNew && ANIM_MODES.has(p.mode) && a.facing === 'down' && (fullFrames(sp, 'down', 'sit') || { fr: [] }).fr.length >= 3
     const clip = s.clipY != null && !nu
     if (clip) { g.save(); g.beginPath(); g.rect(0, 0, L.w, s.clipY); g.clip() }
     const b = bumpOf(p.id), q = { pose: 'sit', x: a.x, y: a.y + (nu ? 0 : bob) + b.dy, facing: a.facing, d0: an.d0, typing: typeNew }, fr = typeNew ? frame : typing ? 1 + (frame % 2) : 0
     drawFull(sp, q, fr)
     if (b.glow) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = b.glow; drawFull(sp, q, fr); g.restore() }
     if (clip) g.restore()
-  }
-  function drawChar(p, s, bob) {
-    const name = `${faceOf(p)}_${s.far ? 'front' : 'back'}`, im = img[name] || img[`claude_${s.far ? 'front' : 'back'}`]
-    if (!im) return
-    const w = CHAR_W, h = w * ar(name), b = bumpOf(p.id)
-    const y = (s.far ? s.bottom - h : s.top) + bob + b.dy
-    g.drawImage(im, s.cx - w / 2, y, w, h)
-    if (b.glow) { g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = b.glow; g.drawImage(im, s.cx - w / 2, y, w, h); g.restore() }
   }
   // 點人物：跳一下、亮一下（第 4 段，0.3 秒）；跳的高度取半格，維持像素感
   const bumps = new Map(), BUMP_MS = 300
@@ -700,19 +757,81 @@
     const x0 = Math.round(x * K) / K, y0 = Math.round(y * K) / K
     g.drawImage(im, x0, y0, Math.round((x + w) * K) / K - x0, Math.round((y + h) * K) / K - y0)
   }
+  // ---------- 照腳的高度排前後（walk-lane）：走在某一排「後面」（腳比那排遠側坐著的人高）的人，被那排的椅子、人、桌子擋住 ----------
+  // 不動整體分層（走路的人照舊畫在最上層），畫完他以後只在他身體的範圍內，把他前面那一排補畫回去；
+  // 近側不用補：腳比近側坐著的人低＝在他們前面，本來就該蓋在上面（裁示條件 1）。
+  // 每一排遠側座位照桌子上緣排好（版面變了才重算），用二分搜尋找走路的人前面那排，不必每排掃全部的人（裁示條件 3）
+  let farRowsOf = null, farRowsList = []
+  function farRows() {
+    if (farRowsOf === L) return farRowsList
+    const by = new Map()
+    for (const k of allSeats()) { const s = seatXY(k); if (!s || !s.far) continue; const y = Math.round(s.gp.y * 100) / 100; if (!by.has(y)) by.set(y, []); by.get(y).push(k) }
+    const rects = motion.deskRects()
+    farRowsList = [...by].sort((a, b) => a[0] - b[0]).map(([top, keys]) => {
+      const above = rects.filter(r => r.y + r.h <= top + 0.01).reduce((m, r) => Math.max(m, r.y + r.h), -Infinity)
+      return { top, keys, above }
+    })
+    farRowsOf = L
+    return farRowsList
+  }
+  /** 腳在 fy 的人前面那一排（桌子上緣比腳低的第一排）；沒有回 undefined */
+  function rowInFront(fy) {
+    const rows = farRows()
+    let lo = 0, hi = rows.length
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid].top > fy) hi = mid; else lo = mid + 1 }
+    return rows[lo]
+  }
+  /** 走路的人腳在 (x, y) 時，要補畫在他上面的範圍與座位（只有他前面那排的遠側座位；近側一律不補） */
+  function occluders(x, y) {
+    const row = rowInFront(y); if (!row) return null
+    // 左右各 OCC_HALF 格：要蓋得住走路的人最寬的地方（測試員 walk-lane 審：Codex 的翅膀到 15～16 格），多補一點只是多畫，不會錯
+    const x0 = x - OCC_HALF, x1 = x + OCC_HALF, y0 = Math.max(y - STAND_H - 2, row.above + 2), y1 = y + 1
+    if (y1 <= y0) return null
+    const keys = row.keys.filter(k => { const s = seatXY(k); return s && Math.abs(s.cx - x) < 40 && s.top - 4 < y1 })
+    return keys.length ? { x0, x1, y0, y1, keys } : null
+  }
+  motion.occluders = occluders // e2e 用（照腳的高度排前後，兩個方向都驗）
+  function occludeWalker(m, seats, now, slow) {
+    const q = m.q, o = occluders(q.x, q.y); if (!o) return
+    const { x0, x1, y0, y1, keys: near } = o
+    g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip()
+    if (img.far_chair) {
+      const boss = new Set()
+      for (const [k, p] of seats) if (p.role === 'manager') boss.add(k)
+      for (const tr of trips.values()) { const p = st && st.people.find(x => x.id === tr.id); if (p && p.role === 'manager') { boss.add(tr.from); boss.add(tr.to) } }
+      for (const k of near) {
+        const s = seatXY(k); if (!s || !s.chair) continue
+        const im = boss.has(k) && img.boss_chair_front ? img.boss_chair_front : img.far_chair
+        snapDraw(im, s.chair.x, s.chair.y - motion.chairOut(k, now), s.chair.w, s.chair.h)
+      }
+    }
+    const who = new Map(seats), mine = new Map(), mineGeo = new Map()
+    for (const k of near) { const p = who.get(k), s = seatXY(k); if (p && s) { mine.set(k, p); mineGeo.set(k, s) } }
+    const log = frameLog // 補畫不算進 e2e 的 frameLog（這一格已經記過一次）
+    frameLog = { work: [], lights: [], frames: [] }
+    for (const [k, p] of mine) drawSeated(k, p, mineGeo.get(k), p.mode === 'typing' && slow % 2 ? 0.5 : 0)
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.drawImage(layers.front, 0, 0)
+    g.setTransform(K, 0, 0, K, 0, 0)
+    drawDeskLayers([...mine], mineGeo) // 0.65.10 工作圖：遠側桌面層、投影、狀態燈在桌子之後
+    frameLog = log
+    g.restore()
+  }
   function draw() {
     if (!layers) return
-    const seats = bySeat()
-    const geo = new Map(); for (const [k] of seats) { const s = seatXY(k); if (s) geo.set(k, s) }
+    const seats0 = bySeat()
+    const geo = new Map(); for (const [k] of seats0) { const s = seatXY(k); if (s) geo.set(k, s) }
+    // 0.65.10（顧問 Codex 補充裁示第 2 點）：同一排由左往右畫——超出欄寬的電繪板、翅膀尖會被右邊的人蓋住，不會蓋到隔壁；面板 v2panel.ts 同一個順序
+    const seats = new Map([...seats0].sort((a, b) => ((geo.get(a[0]) || { cx: 0 }).cx - (geo.get(b[0]) || { cx: 0 }).cx) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.clearRect(0, 0, cv.width, cv.height)
     g.drawImage(layers.base, 0, 0)
     g.setTransform(K, 0, 0, K, 0, 0)
     g.imageSmoothingQuality = 'high'
-    // 打字（手、螢幕字行）每 140ms 一格（frame）；身體上下晃、等待圖示跳、開會的點維持每 450ms 一格（slow），太快會抖
+    // 打字（手、螢幕字行）每 140ms 一格（frame）；身體上下晃、等待圖示跳維持每 450ms 一格（slow），太快會抖
     const now = Date.now(), tick = Math.floor(now / 180), slow = Math.floor(now / 450)
     const bob = p => (p.mode === 'typing' && slow % 2 ? 0.5 : 0)
-    // 主管椅：主管坐在遠側（協作桌 0 號或辦公區）時，在他背後疊酒紅金邊高背椅（蓋住原本的青綠椅背）
+    // 遠側椅子（0.65.2 起只有這一種畫法）：far_chair 載不到時遠側不畫椅子（桌圖已拿掉遠側椅子），不再退回舊的 boss_chair
     if (img.far_chair) { // 遠側獨立椅子（底圖已拿掉遠側椅子）：每格畫，拉椅子時往上移；主管的位子（坐著或正在進出）換主管椅
       const boss = new Set()
       for (const [k, p] of seats) if (p.role === 'manager') boss.add(k)
@@ -722,21 +841,15 @@
         const im = boss.has(k) && img.boss_chair_front ? img.boss_chair_front : img.far_chair
         snapDraw(im, s.chair.x, s.chair.y - motion.chairOut(k, now), s.chair.w, s.chair.h)
       }
-    } else if (img.boss_chair) for (const [k, p] of seats) { const s = geo.get(k); if (s && s.far && s.boss && p.role === 'manager' && !walking(p.id)) g.drawImage(img.boss_chair, s.boss.x, s.boss.y, s.boss.w, s.boss.h) }
+    }
+    frameLog = { work: [], lights: [], frames: [] }
     for (const [k, p] of seats) { const s = geo.get(k); if (s && s.far) drawSeated(k, p, s, bob(p)) }
     for (const m of movers(now, 'seat', true)) drawFull(faceOf(m.p), m.q, tick)
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.drawImage(layers.front, 0, 0)
     g.setTransform(K, 0, 0, K, 0, 0)
-    for (const [k, p] of seats) {
-      const s = geo.get(k); if (!s) continue
-      if (s.far) { g.fillStyle = p.mode === 'idle' ? '#e8b840' : '#4ade80'; g.beginPath(); g.arc(s.lid[2] - 1.6, s.lid[1] + 1.6, 0.55, 0, 7); g.fill(); continue }
-      const r = s.scr, x = r[0] + 0.3, y = r[1] + 0.3, w = r[2] - r[0] - 0.6, h = r[3] - r[1] - 0.6
-      g.fillStyle = SCREEN[p.mode] || SCREEN.idle; g.globalAlpha = 0.85; g.fillRect(x, y, w, h); g.globalAlpha = 1
-      g.fillStyle = '#1e2433aa'
-      const lines = p.mode === 'typing' || p.mode === 'reading' ? 4 : 2
-      for (let i = 0; i < lines; i++) g.fillRect(x + 1.2, y + 1.2 + i * 1.6, (p.mode === 'typing' ? 2 + ((frame + i * 3) % 7) : 4 + (i % 2) * 2) * w / 12, 0.6)
-    }
+    // 0.65.10：新桌圖沒有電腦——遠側背蓋小燈、近側螢幕上色都拿掉（空桌上不畫色塊；狀態改由狀態燈表示）；遠側桌面層、投影畫在 _over 上面
+    drawDeskLayers(seats, geo)
     for (const [k, p] of seats) { const s = geo.get(k); if (s && !s.far) drawSeated(k, p, s, bob(p)) }
     for (const m of movers(now, 'seat', false)) {
       const s = m.q.pose === 'sit' && m.q.seat && !newSit(faceOf(m.p), m.q.facing) ? seatXY(m.q.seat) : null
@@ -770,7 +883,7 @@
         }
       }
     }
-    for (const m of movers(now, 'top', null)) drawFull(faceOf(m.p), m.q, tick)
+    for (const m of movers(now, 'top', null)) { drawFull(faceOf(m.p), m.q, tick); occludeWalker(m, seats, now, slow) }
     for (const [k, p] of seats) {
       const ic = ICON[p.mode]; if (!ic || !img['icon_' + ic]) continue
       const s = geo.get(k); if (!s) continue
@@ -778,20 +891,6 @@
       const tr = trips.get(p.id), q = tr && hasFull(faceOf(p)) ? motion.pose(tr, now) : null
       if (q && (q.pose !== 'sit' || q.phase)) { g.drawImage(img['icon_' + ic], q.x + 5, q.y - (q.pose === 'sit' ? SIT_H : STAND_H) - lift, sz, sz); continue }
       g.drawImage(img['icon_' + ic], s.cx + 5, (s.far ? s.top : s.top - 4) - lift, sz, sz)
-    }
-    // 整桌開會（第 9 項）：參與的人頭上冒對話泡泡（白底、三個點輪流變深）
-    for (const [k, p] of seats) {
-      if (!p.meeting || walking(p.id)) continue
-      const s = geo.get(k); if (!s) continue
-      // 選單美術第三批（ref3-H5）：米白切角框、深棕框線、左下小尾巴，三個方點輪流變青綠（三格循環）
-      // 主管高背椅比較寬：泡泡往左移到椅背外面，不壓椅背
-      const bl = bossLift(s, p) ? inkLeft(img.boss_chair_front) : null
-      const x = bl != null ? Math.min(s.cx - 15, s.chair.x + s.chair.w * bl / img.boss_chair_front.width - 11.5) : s.cx - 15
-      const y = (s.far ? s.top : s.top - 4) - 1.5 - bossLift(s, p), w = 11, h = 6, c = 0.9
-      g.fillStyle = '#fffaf0'; g.strokeStyle = '#3b2412'; g.lineWidth = 0.55
-      g.beginPath(); g.moveTo(x + c, y); g.lineTo(x + w - c, y); g.lineTo(x + w, y + c); g.lineTo(x + w, y + h - c); g.lineTo(x + w - c, y + h)
-      g.lineTo(x + 3.6, y + h); g.lineTo(x + 2.2, y + h + 1.8); g.lineTo(x + 2.4, y + h); g.lineTo(x + c, y + h); g.lineTo(x, y + h - c); g.lineTo(x, y + c); g.closePath(); g.fill(); g.stroke()
-      for (let i = 0; i < 3; i++) { g.fillStyle = slow % 3 === i ? '#3f7a6e' : '#d8c3a2'; g.fillRect(x + 2.3 + i * 2.6, y + h / 2 - 0.8, 1.6, 1.6) }
     }
     if (st && st.night) { g.fillStyle = '#101a4a55'; g.fillRect(0, 0, L.w, L.h) }
     drawMail(now)
@@ -858,7 +957,7 @@
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
   function overlay() {
     const seats = bySeat()
-    const key = [layerKey, scale.toFixed(3), ...[...seats].map(([k, p]) => `${k}:${p.id}:${p.plate}:${p.mode}:${p.role}:${inApp(p) ? 1 : 0}`), ...awayList().map(a => `away:${a.id}:${a.seat || ''}:${a.plate}:${a.at || ''}`), ...L.tables.map(t => `${t.id}:${t.label || t.name}:${t.status || ''}:${t.noBoss ? 1 : 0}:${t.handover ? 1 : 0}:${t.suggestAdmin ? 1 : 0}:${t.meeting || ''}`)].join('|')
+    const key = [layerKey, scale.toFixed(3), ...[...seats].map(([k, p]) => `${k}:${p.id}:${p.plate}:${p.mode}:${p.role}:${inApp(p) ? 1 : 0}`), ...awayList().map(a => `away:${a.id}:${a.seat || ''}:${a.plate}:${a.at || ''}`), ...L.tables.map(t => `${t.id}:${t.label || t.name}:${t.status || ''}:${t.noBoss ? 1 : 0}:${t.handover ? 1 : 0}:${t.suggestAdmin ? 1 : 0}`)].join('|')
     if (key === ovKey) return
     ovKey = key
     const px = v => (v * scale).toFixed(1) + 'px'
@@ -871,14 +970,14 @@
     if (!L.tables.length) html += `<button class="zone add" data-zone="add" style="left:${px(L.w / 2)};top:${px(L.collabTop + 2)};font-size:${fs}">＋ 加協作桌（同主管底下的人會自動同桌）</button>`
     // 桌牌一眼看（roadmap 第 4 項）：桌名後面直接寫「3 人工作中・1 位等你」；有人等你就變橘色；桌名太長先縮桌名、狀態留著
     // 缺主管（第 5 項）：4 人以上沒有主管，桌牌變紅寫「缺主管」，點了挑一位升主管
-    // 選單美術第三批（ref3-H5）：開會中＝第五種底（青綠）＋講台圖示；「建議加行政」另一顆小標籤（行政圖示），桌名、題目各自縮
+    // 選單美術第三批（ref3-H5）：「建議加行政」另一顆小標籤（行政圖示），桌名、狀態各自縮（開會中那種底色隨開會功能拿掉）
     for (const t of L.tables) {
-      const kind = t.noBoss ? 'err' : t.handover ? 'ho' : t.meeting ? 'meet' : t.waiting ? 'wait' : t.blocked ? 'err' : 'ok'
-      const ic = t.noBoss || kind === 'err' ? 'warn' : t.handover ? 'hourglass' : t.meeting ? 'meeting' : t.waiting ? 'alarm' : 'pencil'
+      const kind = t.noBoss ? 'err' : t.handover ? 'ho' : t.waiting ? 'wait' : t.blocked ? 'err' : 'ok'
+      const ic = t.noBoss || kind === 'err' ? 'warn' : t.handover ? 'hourglass' : t.waiting ? 'alarm' : 'pencil'
       // 美術 A #1：第一行只寫「桌名（N人）」（不再拼主管名），狀態放第二行；放不下先縮字、再換行，不硬截（fitPlates）
-      const st2 = t.noBoss ? '缺主管' : t.handover ? '主管交接中' : t.meeting ? `開會中：<span class="tm">${esc(t.meeting)}</span>` : t.grouped ? `已成組・${esc(t.status || '')}` : t.status ? esc(t.status) : ''
+      const st2 = t.noBoss ? '缺主管' : t.handover ? '主管交接中' : t.grouped ? `已成組・${esc(t.status || '')}` : t.status ? esc(t.status) : ''
       const mw = Math.max(t.w, 70)
-      const plate = `<button class="tplate ${kind}" data-table="${t.id}" title="${esc(t.name)}（${t.size}人）${t.noBoss ? '・缺主管' : ''}${t.meeting ? '・開會中：' + esc(t.meeting) : ''}${t.status ? '・' + esc(t.status) : ''}"><span class="tline"><i class="ico ${ic}"></i><span class="tl">${esc(t.name)}</span><span class="tn">（${t.size}人）</span></span>${st2 ? `<span class="ts">${st2}</span>` : ''}</button>`
+      const plate = `<button class="tplate ${kind}" data-table="${t.id}" title="${esc(t.name)}（${t.size}人）${t.noBoss ? '・缺主管' : ''}${t.status ? '・' + esc(t.status) : ''}"><span class="tline"><i class="ico ${ic}"></i><span class="tl">${esc(t.name)}</span><span class="tn">（${t.size}人）</span></span>${st2 ? `<span class="ts">${st2}</span>` : ''}</button>`
       const sug = t.suggestAdmin ? `<button class="tsugbtn" data-sug="${t.id}" title="建議加行政（點了開招聘）"><span class="tsug"><i class="ico admin"></i>建議加行政</span></button>` : ''
       html += `<div class="tpwrap" style="left:${px(t.x + t.w / 2)};top:${px(t.y + t.h + (L.signDy || SIGN_DY))};font-size:${fs};max-width:${px(mw)}">${plate}${sug}</div>`
     }
@@ -903,7 +1002,7 @@
     ov.innerHTML = html
     fitPlates()
   }
-  /** 美術 A #1：桌牌第一行（桌名（N人））放不下：先縮字到 75%，還不行才換行；第二行狀態一樣先縮字（開會題目最後才用省略號） */
+  /** 美術 A #1：桌牌第一行（桌名（N人））放不下：先縮字到 75%，還不行才換行；第二行狀態一樣先縮字 */
   function fitPlates() {
     for (const el of ov.querySelectorAll('.tplate .tline, .tplate .ts')) {
       let k = 1
@@ -993,7 +1092,6 @@
     const h0 = j.helpers || { asks: [], notices: [] }
     const h = { asks: h0.asks.filter(a => !hidden.has(a.id)), notices: h0.notices.filter(n => !hidden.has(n.sid + n.closeAt)) }
     const ho = handoverItems(j)
-    const mt = ((j.meetings && j.meetings.done) || []).filter(m => !hidden.has('meet:' + m.id))
     // 新員工卡在電腦上的確認畫面（0.63.3）：伺服器偵測，畫面不在了自己消失；不代按
     const sk = (j.stuck || []).filter(s => !hidden.has('stuck:' + s.id))
     // Codex 交給 App 好了（工程師B 0.63.28）：提醒到 App 打開那段對話；按「知道了」收掉
@@ -1005,7 +1103,7 @@
     const hcAll = h0.checks || [], hcNow = new Set(hcAll.map(hck))
     for (const k of [...hidden]) if (typeof k === 'string' && k.startsWith('hcheck:') && !hcNow.has(k)) hidden.delete(k)
     const hc = hcAll.filter(c => !hidden.has(hck(c)))
-    const key = JSON.stringify([h.asks.map(a => a.id), h.notices.map(n => n.sid), ho.map(x => x.key), mt.map(m => m.id), sk.map(s => s.id + s.title + (s.options || []).map(o => o.label).join('|')), cxh.map(x => [cxk(x), x.plate, x.title]), hc.map(hck)])
+    const key = JSON.stringify([h.asks.map(a => a.id), h.notices.map(n => n.sid), ho.map(x => x.key), sk.map(s => s.id + s.title + (s.options || []).map(o => o.label).join('|')), cxh.map(x => [cxk(x), x.plate, x.title]), hc.map(hck)])
     if (key === helpKey) return
     helpKey = key
     // 新請求：有權限就跳系統通知、手機震動（沒權限不另外問）
@@ -1022,7 +1120,7 @@
     seenChecks = new Set(hc.map(hck))
     // 照參考圖 ref2-F6：外框「辦公室通知」＋收起；一則一張卡（圖示＋標題、一行說明、按鈕）
     const card = (ic, title, desc, btns, cls = '') => `<div class="ncard${cls}"><div class="nt"><i class="ico ${ic}"></i><b>${title}</b></div>${desc ? `<div class="nd">${desc}</div>` : ''}<div class="nb">${btns}</div></div>`
-    const total = h.asks.length + h.notices.length + ho.length + mt.length + sk.length + cxh.length + hc.length
+    const total = h.asks.length + h.notices.length + ho.length + sk.length + cxh.length + hc.length
     helpBar.innerHTML = `<button class="nmini" id="v2helpmini" aria-label="辦公室通知 ${total} 則，點開"><i class="ico megaphone"></i><span>辦公室通知</span><span class="v2dot">${total}</span><i class="nchev"></i></button>` +
       `<div class="nhead"><b>辦公室通知</b><button id="v2helpx" class="mbtn" aria-label="收起">收起</button></div>` +
       // 0.63.4：畫面上解析得出選項的，列成按鈕，點了由伺服器替他按（只送這些選項）；解析不出來的照舊只提醒
@@ -1041,20 +1139,17 @@
         `<span></span><button class="mbtn" data-hcheck="${esc(hck(c))}">知道了</button>`, ' hcheck')).join('') +
       h.notices.map(n => card('alarm', `幫手 ${esc(n.name)} 閒置快 30 分鐘`, `約 ${Math.max(1, Math.round((n.closeAt - Date.now()) / 60e3))} 分鐘後自動關閉。`,
         `<span></span><button class="mbtn" data-keep="${esc(n.sid)}">留著</button>`, ' hnote')).join('') +
-      ho.map(x => handoverHtml(x, card)).join('') +
-      // 整桌開會開完了（第 9 項）：點開看結論
-      mt.map(m => card('check', `「${esc(m.label)}」開完會了`, `題目：${esc(m.topic)}`, `<button class="mbtn go" data-meet="${esc(m.id)}">看結論</button><button class="mbtn" data-meetok="${esc(m.id)}">知道了</button>`)).join('')
+      ho.map(x => handoverHtml(x, card)).join('')
     // 通知列從上方狀態列（與示意資料橫幅）下面開始，不壓到它們
     const above = document.getElementById('v2demo') || document.querySelector('header')
     if (above) helpBar.style.top = Math.round(above.getBoundingClientRect().bottom + 4) + 'px'
     // 通知從上方滑入、收起時滑出（第 4 段）
     if (total) PO().pop(helpBar, 'flex'); else PO().unpop(helpBar)
     // 有沒看過的通知：自動展開一次；其他時候維持原本展開／收合
-    const keys = [...h.asks.map(a => 'a:' + a.id), ...h.notices.map(n => 'n:' + n.sid + n.closeAt), ...ho.map(x => x.key), ...mt.map(m => 'meet:' + m.id), ...sk.map(s => 'stuck:' + s.id + s.title), ...cxh.map(cxk), ...hc.map(hck)]
+    const keys = [...h.asks.map(a => 'a:' + a.id), ...h.notices.map(n => 'n:' + n.sid + n.closeAt), ...ho.map(x => x.key), ...sk.map(s => 'stuck:' + s.id + s.title), ...cxh.map(cxk), ...hc.map(hck)]
     const fresh = keys.filter(k => !helpSeen.has(k)); keys.forEach(k => helpSeen.add(k))
     if (fresh.length) setHelpOpen(true, true); else setHelpOpen(helpOpen && total > 0)
     document.getElementById('v2helpmini').addEventListener('click', () => setHelpOpen(true))
-    helpBar.querySelectorAll('[data-meet]').forEach(b => b.addEventListener('click', () => { hidden.add('meet:' + b.dataset.meet); helpKey = ''; renderHelp(lastHelp); showMeetingResult(b.dataset.meet) }))
     helpBar.querySelectorAll('[data-stuckopt]').forEach(b => b.addEventListener('click', async () => {
       helpBar.querySelectorAll(`[data-stuckid="${b.dataset.stuckid}"]`).forEach(x => { x.disabled = true }); b.textContent = '按下去了…'
       const r = await PO().post('/stuck', { id: b.dataset.stuckid, opt: b.dataset.stuckopt, label: b.dataset.stucklabel })
@@ -1063,7 +1158,6 @@
     helpBar.querySelectorAll('[data-stuckok]').forEach(b => b.addEventListener('click', () => { hidden.add('stuck:' + b.dataset.stuckok); helpKey = ''; renderHelp(lastHelp) }))
     helpBar.querySelectorAll('[data-hcheck]').forEach(b => b.addEventListener('click', () => { hidden.add(b.dataset.hcheck); helpKey = ''; renderHelp(lastHelp) }))
     helpBar.querySelectorAll('[data-cxhok]').forEach(b => b.addEventListener('click', () => { hidden.add(b.dataset.cxhok); helpKey = ''; renderHelp(lastHelp) }))  // 工程師B：伺服器只留 1 小時，前端藏起來就好
-    helpBar.querySelectorAll('[data-meetok]').forEach(b => b.addEventListener('click', () => { hidden.add('meet:' + b.dataset.meetok); helpKey = ''; renderHelp(lastHelp) }))
     bindHandover(helpBar)
     helpBar.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true
@@ -1228,18 +1322,19 @@
     cfgSync(false)
     $('hmodel').addEventListener('change', () => { if (agent() === 'codex') cfgSync(true, true) }) // 換模型：還有的投入程度就保留
     const agentSync = () => {
-      const cx = agent() === 'codex', ag = agent() === 'agy', other = cx || ag, mgr = document.querySelector('input[name="hrole"][value="manager"]')
+      // agy：Windows（hireWin，0.64.5）開成視窗、可選模型與模式；Mac（0.65.0）開在 tmux，智力、投入程度、模式都照 agy 自己的設定，不在這裡選
+      const cx = agent() === 'codex', ag = agent() === 'agy', other = cx || ag, agyWin = ag && !!s0.hireWin, mgr = document.querySelector('input[name="hrole"][value="manager"]')
       $('hkv').src = kvSrc('stand', cx ? 'chatgpt' : ag ? 'gemini' : 'claude')
       mgr.disabled = other
       if (other && mgr.checked) document.querySelector('input[name="hrole"][value="staff"]').checked = true
       $('hmodel').innerHTML = cx ? (cxm.length ? cxm.map((m, i) => `<option value="${esc(m.slug)}">${esc(m.name)}${i === 0 ? '｜預設' : ''}</option>`).join('') : '<option value="default">Codex 預設</option>')
-        : ag ? '<option value="default">agy 預設</option>' + (s0.agyModels || []).map(m => `<option value="${esc(m.slug)}">${esc(m.name)}</option>`).join('') : claudeModels
-      cfgSync(cx)
-      $('hname').placeholder = cx ? '輸入員工名字（Codex 的名牌由辦公室給，這是它的職稱）' : ag ? '輸入員工名字（英數字 12 字內也當名牌，其他的當職稱）' : '輸入員工名字（也是 Claude app 裡的對話名稱）'
+        : ag ? (agyWin ? '<option value="default">agy 預設</option>' + (s0.agyModels || []).map(m => `<option value="${esc(m.slug)}">${esc(m.name)}</option>`).join('') : '<option value="default">照 agy 的設定</option>') : claudeModels
+      if (ag && !agyWin) $('hcfg').innerHTML = ''; else cfgSync(cx)
+      $('hname').placeholder = cx ? '輸入員工名字（Codex 的名牌由辦公室給，這是它的職稱）' : agyWin ? '輸入員工名字（英數字 12 字內也當名牌，其他的當職稱）' : ag ? '輸入員工名字（agy 的名牌由辦公室給，這是它的職稱）' : '輸入員工名字（也是 Claude app 裡的對話名稱）'
       $('hchromel').style.display = other ? 'none' : ''; if (other) $('hchrome').checked = false
       const n = $('hagentnote'); n.style.display = other ? '' : 'none'
       n.innerHTML = cx ? (s0.hireWin ? '<i class="ico warn"></i>會花 ChatGPT 的用量（不是 Claude 的）。電腦上開一個 Codex 視窗，先只能當員工或行政；手機不能替它按允許、換模型，只能傳話' : '<i class="ico warn"></i>會花 ChatGPT 的用量（不是 Claude 的）。開在電腦背景，先只能當員工或行政；進辦公室要二十秒左右')
-        : ag ? '<i class="ico warn"></i>會花 Google 的用量（不是 Claude 的）。電腦上開一個 agy 視窗，先只能當員工或行政；手機不能替它按允許、換模型，只能傳話' : ''
+        : ag ? (agyWin ? '<i class="ico warn"></i>會花 Google 的用量（不是 Claude 的）。電腦上開一個 agy 視窗，先只能當員工或行政；手機不能替它按允許、換模型，只能傳話' : '<i class="ico warn"></i>會花 Google 帳號的用量（不是 Claude 的）。開在電腦背景，先只能當員工或行政；agy 照它自己的設定執行，辦公室看不到也按不到它的詢問；進辦公室要二十秒左右') : ''
       n.classList.toggle('warn', other)
       note()
     }
@@ -1272,38 +1367,38 @@
       toast(j.text || j.error || '沒有回應')
     })
   }
-  // ---------- 排班（roadmap 第 8 項，0.62.13）：對象多「整桌」（到時間送給當下坐在這桌的每個人）、動作（各自回報／開會）、日期多「每週幾」；取代 page.html 的 openShift ----------
+  // ---------- 排班（roadmap 第 8 項，0.62.13）：對象多「整桌」（到時間送給當下坐在這桌的每個人，各自回報）、日期多「每週幾」；取代 page.html 的 openShift。整桌開會拿掉了（舊的那幾筆標示停用、只能刪） ----------
   const DOW = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
   function openShiftV2() {
     const s0 = st || {}, list = s0.shifts || [], ppl = s0.people || [], tables = s0.tables || []
     const when = t => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     sheet('📅 排班',
-      (list.length ? list.map(x => `<div class="mcard shift${x.on ? '' : ' off'}"><b class="big">${esc(x.time)} → ${esc(x.name)}</b><small>${esc(x.daysText || (x.days === 'weekdays' ? '平日' : '每天'))}${x.table !== undefined ? (x.action === 'meet' ? '・整桌開會' : '・整桌各自回報') : ''}${x.on ? '' : '・暫停中'}</small><div>${x.action === 'meet' ? '題目：' : ''}${esc(x.text)}</div>` +
+      (list.length ? list.map(x => `<div class="mcard shift${x.on ? '' : ' off'}"><b class="big">${esc(x.time)} → ${esc(x.name)}</b><small>${esc(x.daysText || (x.days === 'weekdays' ? '平日' : '每天'))}${x.table !== undefined ? (x.gone ? '・整桌開會' : '・整桌各自回報') : ''}${x.gone ? '' : x.on ? '' : '・暫停中'}</small>${x.gone ? `<div class="bad">${esc(x.gone)}</div>` : ''}<div>${x.gone ? '題目：' : ''}${esc(x.text)}</div>` +
         (x.last ? `<div class="${x.last.ok ? 'ok' : 'bad'}">上次結果：${when(x.last.at)} ${esc(x.last.msg)}</div>` : '') +
-        `<div class="g3"><button class="chip prim" data-s="run" data-sid="${x.sid}">現在跑</button><button class="chip" data-s="toggle" data-sid="${x.sid}">${x.on ? '暫停' : '恢復'}</button><button class="chip red" data-s="del" data-sid="${x.sid}">刪除</button></div></div>`).join('')
+        (x.gone ? `<div class="g3"><button class="chip red" data-s="del" data-sid="${x.sid}">刪除</button></div></div>` // 舊的開會排班：只能刪（測試員 nomeeting 小地方 1）
+          : `<div class="g3"><button class="chip prim" data-s="run" data-sid="${x.sid}">現在跑</button><button class="chip" data-s="toggle" data-sid="${x.sid}">${x.on ? '暫停' : '恢復'}</button><button class="chip red" data-s="del" data-sid="${x.sid}">刪除</button></div></div>`)).join('')
         : '<div class="note">還沒有排班</div>') +
       `<h3 class="sec line"><i class="ico alarm"></i>新增排班</h3>` +
       `<label>對象</label><select id="swho"><optgroup label="一個人">${ppl.map(p => `<option value="p:${esc(p.id)}">${esc(p.plate)}</option>`).join('')}</optgroup>` +
       (tables.length ? `<optgroup label="整桌（到時間送給當下坐在這桌的每個人）">${tables.map(t => `<option value="t:${t.id}">整桌：${esc(t.label || t.name)}</option>`).join('')}</optgroup>` : '') + `</select>` +
-      `<div id="sact" style="display:none"><label>要做什麼</label><select id="saction" class="v2segsel"><option value="report">各自回報（每人回報主管，主管整理一份給你）</option><option value="meet">開會（到時間直接整桌開會）</option></select><div class="v2seg" data-for="saction"><button type="button" class="mbtn" data-v="report">各自回報</button><button type="button" class="mbtn" data-v="meet">開會</button></div></div>` +
+      `<div id="sact" class="note" style="display:none">整桌：到時間每人回報主管，主管整理一份給你（沒主管就各自回報你）</div>` +
       `<label>時間</label><input id="stime" type="time" value="09:00">` +
       `<label>哪幾天</label><select id="sdays" class="v2segsel"><option value="daily">每天</option><option value="weekdays">平日（週一到週五）</option><option value="weekly">每週幾</option></select><div class="v2seg" data-for="sdays"><button type="button" class="mbtn" data-v="daily">每天</button><button type="button" class="mbtn" data-v="weekdays">平日</button><button type="button" class="mbtn" data-v="weekly">每週幾</button></div>` +
       `<div id="sdowbox" style="display:none"><label>每週哪一天</label><select id="sdow">${DOW.map((d, i) => `<option value="${i}"${i === 1 ? ' selected' : ''}>${d}</option>`).join('')}</select></div>` +
       `<label id="stextlbl">交代什麼</label><textarea id="stext" rows="3" placeholder="例：整理今天的行程，列出要準備的東西"></textarea>` +
       `<button class="mbtn go" id="sadd">排進去</button>` +
-      `<div class="note">到時間要在線才收得到；整桌的不在線的人會略過，結果註明誰不在線。整桌開會到時間直接開，不先問你。</div>`)
+      `<div class="note">到時間要在線才收得到；整桌的不在線的人會略過，結果註明誰不在線。</div>`)
     const $ = id => document.getElementById(id)
     const sync = () => {
-      const table = $('swho').value.startsWith('t:'), meet = table && $('saction').value === 'meet'
+      const table = $('swho').value.startsWith('t:')
       $('sact').style.display = table ? '' : 'none'
       $('sdowbox').style.display = $('sdays').value === 'weekly' ? '' : 'none'
-      $('stextlbl').textContent = meet ? '會議題目' : '交代什麼'
-      $('stext').placeholder = meet ? '例：本週計畫' : table ? '例：回報今天的進度與明天要做的事' : '例：整理今天的行程，列出要準備的東西'
+      $('stext').placeholder = table ? '例：回報今天的進度與明天要做的事' : '例：整理今天的行程，列出要準備的東西'
     }
     // 選單美術第三批（ref3-H7）：「要做什麼」「哪幾天」改成一排切換鈕；下拉留著（看不見）當資料來源，按鈕只是改它的值
     const segSync = () => document.querySelectorAll('#mbody .v2seg').forEach(g => g.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', $(g.dataset.for).value === b.dataset.v)))
     document.querySelectorAll('#mbody .v2seg [data-v]').forEach(b => b.addEventListener('click', () => { const sel = $(b.parentElement.dataset.for); sel.value = b.dataset.v; sel.dispatchEvent(new Event('change')) }))
-    ;['swho', 'saction', 'sdays'].forEach(id => $(id).addEventListener('change', () => { sync(); segSync() })); sync(); segSync()
+    ;['swho', 'sdays'].forEach(id => $(id).addEventListener('change', () => { sync(); segSync() })); sync(); segSync()
     document.getElementById('mbody').querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', async () => {
       if (b.dataset.s === 'del' && !b.dataset.sure) { b.dataset.sure = '1'; b.classList.add('redon'); b.textContent = '再按一次刪除'; return }
       const j = await PO().post('/schedule', { op: b.dataset.s, sid: b.dataset.sid })
@@ -1312,7 +1407,7 @@
     }))
     $('sadd').addEventListener('click', async () => {
       const v = $('swho').value, table = v.startsWith('t:')
-      const body = { op: 'add', time: $('stime').value, days: $('sdays').value, dow: $('sdow').value, text: $('stext').value, ...(table ? { table: +v.slice(2), action: $('saction').value } : { id: v.slice(2) }) }
+      const body = { op: 'add', time: $('stime').value, days: $('sdays').value, dow: $('sdow').value, text: $('stext').value, ...(table ? { table: +v.slice(2), action: 'report' } : { id: v.slice(2) }) }
       const j = await PO().post('/schedule', body)
       toast(j.text || '沒有回應')
       if (j.ok) { await PO().load(); openShiftV2() }
@@ -1386,7 +1481,7 @@
   const REL_DOT = { typing: 'work', thinking: 'work', reading: 'work', done: 'done', blocked: 'err', waiting: 'wait' }
   const relNode = (p, kids, depth) => {
     const k = kids.get(p.id) || []
-    return `<li><button class="rnode${p.role === 'manager' ? ' boss' : ''}" data-id="${esc(p.id)}"><span class="rav" style="background-image:url('${src(faceOf(p) + '_front')}')"></span>` +
+    return `<li><button class="rnode${p.role === 'manager' ? ' boss' : ''}" data-id="${esc(p.id)}"><span class="rav" style="background-image:url('${src('face_' + faceOf(p))}')"></span>` +
       `<span class="rtxt"><b>${p.role === 'manager' ? '<i class="rstar">★</i>' : ''}${esc(p.plate)}${p.kind === 'codex' ? ' <i class="rtag">Codex</i>' : ''}</b>` +
       `<small><em class="rdot ${REL_DOT[p.mode] || 'idle'}"></em>${esc(ZH[p.mode] || p.mode || '')}${p.title && p.title !== p.plate ? '・' + esc(p.title) : ''}${k.length ? `・${k.length} 人` : ''}</small></span></button>` +
       (k.length && depth < 8 ? `<ul>${k.map(c => relNode(c, kids, depth + 1)).join('')}</ul>` : '') + '</li>'
@@ -1440,9 +1535,9 @@
   manifest.then(() => { PO().onState(j => { st = j; trackMail(j); render(); trackTrips(j); renderHelp(j) }) })
   ready.then(() => render()).finally(() => dispatchEvent(new Event('po:scene-ready'))) // 第一次畫好（或載入失敗）：收掉載入畫面
   // 給測試看的：版面、座位、走路路線（tests/ 用）
-  window.PO_SCENE = { motion: Object.assign(motion, { layout: () => (L ? { ...L, GW, GH, OH, AISLE, SIDE, TOP, CROW, OROW, BOTTOM } : null), ready: () => !!(L && items.length), trips: () => [...trips.values()], mail: () => ({ planes: mail.planes.slice(), envs: mail.envs.slice() }), seats: () => (L ? allSeats() : []), seatXY }) }
+  window.PO_SCENE = { motion: Object.assign(motion, { layout: () => (L ? { ...L, GW, GH, OH, AISLE, SIDE, TOP, CROW, OROW, BOTTOM } : null), ready: () => !!(L && items.length), trips: () => [...trips.values()], mail: () => ({ planes: mail.planes.slice(), envs: mail.envs.slice() }), seats: () => (L ? allSeats() : []), seatXY }), frameLog: () => ({ work: frameLog.work.slice(), lights: frameLog.lights.slice(), frames: frameLog.frames.slice() }), canvasK: () => K }
   // 人物動作（第 2 段）：每 140ms 一格（約每秒 7 格）；只在有人在動、頁面在前景時才重畫
-  setInterval(() => { if (document.hidden) return; frame++; if (st && layers && st.people.some(p => p.meeting || p.mode === 'typing' || p.mode === 'thinking' || p.mode === 'waiting' || p.mode === 'reading')) draw() }, 140)
+  setInterval(() => { if (document.hidden) return; frame++; if (st && layers && st.people.some(p => p.mode === 'typing' || p.mode === 'thinking' || p.mode === 'waiting' || p.mode === 'reading')) draw() }, 140)
   if (DEBUG) setInterval(() => { if (st && layers) draw() }, 120)
   // 走路、紙飛機每 100ms；點人物跳一下那 0.3 秒每 50ms
   let half = 0
@@ -1453,7 +1548,7 @@
   const toast = t => PO().toast && PO().toast(t)
   const sheet = (title, html) => PO().sheet(title, html)
   const closeSheet = () => PO().closeSheet()
-  const sizeBtns = (cur, attr) => SIZES.map(n => `<button class="mbtn v2size${n === cur ? ' on' : ''}" ${attr}="${n}">${n} 人</button>`).join('')
+  const sizeBtns = (cur, attr) => sizesNow().map(n => `<button class="mbtn v2size${n === cur ? ' on' : ''}" ${attr}="${n}">${n} 人</button>`).join('')
   async function tablesOp(body) {
     const r = await PO().post('/tables', body); PO().load()
     toast(r.text || '沒有回應')
@@ -1514,8 +1609,11 @@
     const ppl = (st && st.people) || [], members = (t.members || []).map(id => ppl.find(p => p.id === id)).filter(Boolean)
     const waitN = members.filter(p => p.mode === 'waiting').length
     // 設成一組（0.63.45）：桌上剛好一位主管才能按；沒主管的桌每位都能升主管（不限人數，主管 2026-11-25 裁示）
-    const bosses = members.filter(p => p.role === 'manager'), noMgr = members.length > 0 && !bosses.length
-    const teamRow = !members.length ? ''
+    // 分桌（0.65.15 顧問 D3）：不放設成一組、升主管；改放一行「整隊的事請到主桌」，點了開主桌
+    const split = t.splitOf !== undefined
+    const bosses = members.filter(p => p.role === 'manager'), noMgr = !split && members.length > 0 && !bosses.length
+    const teamRow = split ? `<button class="mrow ic" id="v2main"><i class="ico helper"></i><span><b>這是「${esc(t.mainName || '')}」的分桌</b><small>整隊的事（設成一組、升主管、找行政、交接）請到主桌，按這裡開主桌</small></span></button>`
+      : !members.length ? ''
       : bosses.length === 1 ? (() => {
         // 未登記（team 還不是這位主管）與未通知分開寫（審查第 7 列）；沒做完的（groupPartial）不標已成組
         const gap = [t.groupUnreg ? `${t.groupUnreg} 位未登記` : '', t.groupUnnotified ? `${t.groupUnnotified} 位未通知` : ''].filter(Boolean).join('・')
@@ -1526,7 +1624,7 @@
       : `<button class="mrow ic" id="v2team" disabled><i class="ico helper"></i><span><b>設成一組</b><small>${bosses.length ? `這桌有 ${bosses.length} 位主管，先降一位` : '先指定主管（同桌名單按「升主管」）'}</small></span></button>`
     // 叫人到這桌（0.64.2）：有一位 Claude 主管＝照他專案的角色卡叫、或開一般 session；沒主管＝開主管（角色卡或一般 session）
     const boss1 = bosses.length === 1 && !bosses[0].kind ? bosses[0] : undefined
-    const callRows = boss1
+    const callRows = split ? '' : boss1 // 分桌（0.65.15）不放：叫人請到主桌
       ? `<button class="mrow ic" id="v2callrole"><i class="ico helper"></i><span><b>叫角色到這桌</b><small>從角色卡挑（含其他專案），掛在 ${esc(boss1.plate)} 底下</small></span></button>` +
         `<button class="mrow ic" id="v2callgen"><i class="ico helper"></i><span><b>開一般 session 到這桌</b><small>不用角色卡，掛在 ${esc(boss1.plate)} 底下</small></span></button>`
       : !bosses.length ? `<button class="mrow ic" id="v2callboss"><i class="ico helper"></i><span><b>開主管到這桌</b><small>從專案的主管卡挑，或招聘一般 session 當主管</small></span></button>` : ''
@@ -1536,22 +1634,17 @@
       // 缺主管（ref2-F2）：紅色警告卡放最上面
       (t.noBoss ? `<div class="mcard warn"><i class="ico warn"></i><div><b>缺主管</b><span>這桌 ${members.length} 人沒有主管。請挑一位升主管，同桌其他人會掛到他底下。</span></div></div>` : '') +
       (waitN ? `<button class="mrow ic v2wait-open" id="v2waitgo"><i class="ico alarm"></i><span><b>回覆等你的人（${waitN}）</b></span></button>` : '') +
-      `<div class="mcard"><b class="big">${esc(t.name)}</b><small>${t.teamName ? '團隊：' + esc(t.teamName) : '還沒有團隊坐這裡'}${t.auto ? '（自動開的；改過就會固定留著）' : ''}${t.status ? '・' + esc(t.status) : ''}</small></div>` +
+      `<div class="mcard"><b class="big">${esc(t.name)}</b><small>${t.teamName ? '團隊：' + esc(t.teamName) : '還沒有團隊坐這裡'}${split ? '・分桌' : ''}${t.auto ? '（自動開的；改過就會固定留著）' : ''}${t.status ? '・' + esc(t.status) : ''}</small></div>` +
       // 同桌名單（roadmap 第 1 項）＋📣 傳話給這桌（第 2 項）
       `<button class="mrow ic" id="v2notes"><i class="ico notes"></i><span><b>共用筆記${t.decide ? `<span class="v2dot">${t.decide}</span>` : ''}</b>${t.tasks ? `<small>進行中的任務 ${t.tasks} 件</small>` : ''}</span></button>` +
       teamRow +
-      // 整桌開會（第 9 項）：沒主管的桌變灰寫「先挑一位主管」；開會中可以結束
-      // 選單美術第三批（ref3-H2）：開會＝講台圖示、開會中＝沙漏＋淡琥珀、沒主管＝變灰；聊天室加一行說明
-      (t.meeting ? `<button class="mrow ic amber" id="v2meetend"><i class="ico hourglass"></i><span><b>開會中：${esc(t.meeting)}</b><small>點這裡結束（不等結論）</small></span></button>`
-        : members.some(p => p.role === 'manager') ? `<button class="mrow ic" id="v2meet"><i class="ico meeting"></i><span><b>開會</b><small>在這張桌子開，主持人是這桌主管</small></span></button>`
-        : `<button class="mrow ic" id="v2meet" disabled><i class="ico meeting"></i><span><b>開會</b><small>先挑一位主管</small></span></button>`) +
       `<button class="mrow ic" id="v2chat"><i class="ico chat"></i><span><b>聊天室</b><small>查看最近 30 天的桌內訊息</small></span></button>` +
       `<h3 class="sec line">同桌名單<small>（${members.length}／${t.size}）</small></h3>` +
-      (members.length ? members.map(p => `<div class="prow${noMgr ? ' boss' : ''}"><button class="pbtn" data-who="${esc(p.id)}"><span class="pav" style="background-image:url('${src(faceOf(p) + '_front')}')"></span><span class="pt"><b>${p.role === 'manager' ? '★ ' : ''}${esc(p.plate)}</b><small><i class="pdot ${{ typing: 'g', thinking: 'g', reading: 'g', done: 'g', waiting: 'y', blocked: 'y' }[p.mode] || ''}"></i>${esc(ZH[p.mode] || p.modeText || p.mode)}${p.agent ? '　・　' + esc(p.agent) : ''}</small></span></button>${noMgr ? (p.kind ? `<button class="mbtn pboss" aria-disabled="true" data-why="主管只能是 Claude">升主管</button>` : `<button class="mbtn pboss" data-boss="${esc(p.id)}">升主管</button>`) : ''}</div>`).join('') : '<div class="note">現在沒有人坐這張桌子</div>') +
-      (members.length ? `<h3 class="sec line"><i class="ico megaphone"></i>傳話給這桌</h3><div class="note">會嘗試送給同桌 ${members.length} 位</div><div class="mline"><textarea id="v2say" maxlength="3800" rows="1" placeholder="輸入要傳的話…（例：大家先把手上的事告一段落，回報進度）"></textarea><button class="mbtn" id="v2sayph" aria-label="傳照片給整桌">📷</button><button class="mbtn go" id="v2saygo">送出</button></div>` : '') +
+      (members.length ? members.map(p => `<div class="prow${noMgr ? ' boss' : ''}"><button class="pbtn" data-who="${esc(p.id)}"><span class="pav" style="background-image:url('${src('face_' + faceOf(p))}')"></span><span class="pt"><b>${p.role === 'manager' ? '★ ' : ''}${esc(p.plate)}</b><small><i class="pdot ${{ typing: 'g', thinking: 'g', reading: 'g', done: 'g', waiting: 'y', blocked: 'y' }[p.mode] || ''}"></i>${esc(ZH[p.mode] || p.modeText || p.mode)}${p.agent ? '　・　' + esc(p.agent) : ''}</small></span></button>${noMgr ? (p.kind ? `<button class="mbtn pboss" aria-disabled="true" data-why="主管只能是 Claude">升主管</button>` : `<button class="mbtn pboss" data-boss="${esc(p.id)}">升主管</button>`) : ''}</div>`).join('') : '<div class="note">現在沒有人坐這張桌子</div>') +
+      (members.length ? `<h3 class="sec line"><i class="ico megaphone"></i>傳話給這桌</h3><div class="note">會嘗試送給同桌 ${members.length} 位</div><div class="mline"><textarea id="v2say" maxlength="3800" rows="1" placeholder="輸入要傳的話…（例：大家先把手上的事告一段落，回報進度）"></textarea><button class="mbtn" id="v2sayph" aria-label="加圖片" title="加圖片（也可以貼上或拖進輸入框）">🖼</button><button class="mbtn go" id="v2saygo">送出</button></div>` : '') +
       `<h3 class="sec line">桌子名字</h3><div class="mline"><input id="v2tname" maxlength="12" value="${esc(t.name)}"><button class="mbtn go" id="v2rename">改名</button></div>` +
-      // 協作資料夾（0.62.9）：交接、接手讀這裡的 collab.md、checkpoints/；空白＝照主管的工作資料夾找
-      `<h3 class="sec line">協作資料夾</h3><div class="note">交接、接手讀這裡的 collab.md 與檢查點；空白＝照主管的工作資料夾找</div><div class="mline"><input id="v2tcollab" maxlength="300" value="${esc(t.collab || '')}" placeholder="例：~/.claude/pixel-office/team-v2"><button class="mbtn" id="v2tcollabgo">存</button></div>` +
+      // 協作資料夾（0.62.9）：交接、接手讀這裡的 collab.md、checkpoints/；空白＝照主管的工作資料夾找。分桌共用主桌的，不放（0.65.15）
+      (split ? '' : `<h3 class="sec line">協作資料夾</h3><div class="note">交接、接手讀這裡的 collab.md 與檢查點；空白＝照主管的工作資料夾找</div><div class="mline"><input id="v2tcollab" maxlength="300" value="${esc(t.collab || '')}" placeholder="例：~/.claude/pixel-office/team-v2"><button class="mbtn" id="v2tcollabgo">存</button></div>`) +
       `<h3 class="sec line">幾人座</h3><div class="v2sizes">${sizeBtns(t.size, 'data-size')}</div>` +
       `<button class="mbtn danger" id="v2del">刪除這張桌子</button>`)
     const body = document.getElementById('mbody')
@@ -1565,47 +1658,50 @@
       if (r.ok) { closeSheet(); PO().load() }
     }))
     const tm = document.getElementById('v2team'); if (tm && !tm.disabled) tm.addEventListener('click', () => openTableTeam(id))
+    const mn = document.getElementById('v2main'); if (mn) mn.addEventListener('click', () => openTable(t.splitOf))
     const cr = document.getElementById('v2callrole'); if (cr) cr.addEventListener('click', () => openCardsV2('member', boss1, id))
     const cgn = document.getElementById('v2callgen'); if (cgn) cgn.addEventListener('click', () => openHireV2(`t${id}.`, 'staff'))
     const cb = document.getElementById('v2callboss'); if (cb) cb.addEventListener('click', () => openCardsV2('project', undefined, id))
     document.getElementById('v2chat').addEventListener('click', () => openTableChat(id))
     const wg = document.getElementById('v2waitgo'); if (wg) wg.addEventListener('click', () => openWaitReply(id))
     document.getElementById('v2notes').addEventListener('click', () => openTableNotes(id))
-    const mg = document.getElementById('v2meet'); if (mg && !mg.disabled) mg.addEventListener('click', () => openTableMeet(id))
-    const me = document.getElementById('v2meetend')
-    if (me) me.addEventListener('click', async () => {
-      if (!me.dataset.sure) { me.dataset.sure = '1'; me.querySelector('small').textContent = '再按一次確定結束'; return }
-      const r = await PO().post('/table-meet-end', { id: t.meetingId }); toast(r.text || r.error || '沒有回應'); if (r.ok) { closeSheet(); PO().load() }
-    })
-    // 📣 傳話／📷 照片給整桌：文字與照片共用整桌的送出鎖（審查 photo ②）；點下去當下就記下桌號、附的話、選單世代（審查 photo ①）
+    // 📣 傳話給整桌（0.65.1 圖文一起送）：輸入框可以貼上、拖進或點 🖼 加一張圖，跟卡片、完整對話同一個元件（page.html attachTo）；
+    // 有圖：/table-say 帶 data；點送出當下就記下桌號、附的話、那張圖、選單世代（審查 photo ①②）
     const go = document.getElementById('v2saygo')
     // 複驗 ②：輸入框記版本；送出後又打了新的話，送到時不關選單、不清掉（比照單人）
     const sayBox = document.getElementById('v2say')
     let sayVer = 0
     if (sayBox) sayBox.addEventListener('input', () => { sayVer++ })
-    const sayCtx = () => ({ table: id, sid: PO().sheetId(), text: sayBox ? sayBox.value : '', v: sayVer })
+    const att = sayBox ? PO().attachTo(sayBox, document.getElementById('v2sayph'), sayBox.parentNode) : null // 縮圖列放在那一行上面
+    const sayCtx = s => ({ table: id, sid: PO().sheetId(), text: sayBox ? sayBox.value : '', v: sayVer, att: s || null })
     const sameSheet = c => PO().sheetId() === c.sid
-    const doneOk = c => { if (!sameSheet(c)) return; if (sayVer === c.v && sayBox && sayBox.value === c.text) { closeSheet(); PO().load() } else PO().load() }
+    // 送到了：輸入框和圖都沒動過才關選單；動過（又打了字、又加了圖）就只清送出去的那幾張、選單留著
+    const doneOk = c => { if (!sameSheet(c)) return; if (att) att.clearIf(c.att); if (sayVer === c.v && sayBox && sayBox.value === c.text && (!att || !att.has)) { closeSheet(); PO().load() } else PO().load() }
     if (go) go.addEventListener('click', async () => {
-      const c = sayCtx()
-      if (!c.text.trim()) { toast('先寫要傳的話'); return }
+      const s = att ? PO().attReady(att) : null
+      if (s === false) return
+      const c = sayCtx(s)
+      if (!c.text.trim() && !c.att) { toast('先寫要傳的話'); return }
       if (!PO().sendLock('table')) return
       go.disabled = true
       let r
-      try { r = await PO().post('/table-say', { table: c.table, text: c.text.trim() }) } finally { go.disabled = false; PO().sendUnlock('table') }
+      try { r = await PO().post('/table-say', { table: c.table, text: c.text.trim(), ...(c.att ? { data: PO().photoField(c.att) } : {}) }) } finally { go.disabled = false; PO().sendUnlock('table') }
       toast(r.text || r.error || '沒有回應')
-      if (r.ok) doneOk(c)
+      if (r.ok) doneOk(c) // 失敗：圖和文字都留在輸入框，可以重送
     })
-    // 📷 照片給整桌（顧問 11-25）：伺服器存一份，Claude 用 Read、Codex 用 view_image；準備照片期間換了選單（換桌、關掉）就取消
-    const ph = document.getElementById('v2sayph')
-    if (ph) ph.addEventListener('click', () => PO().choosePhoto({ key: 'table', ctx: sayCtx(), still: sameSheet, say: toast, send: async (data, c) => {
-      const r = await PO().post('/table-say', { table: c.table, text: c.text.trim(), data })
-      if (r.ok) doneOk(c)
-      return r.text || r.error || '沒有回應'
-    } }))
     document.getElementById('v2rename').addEventListener('click', async () => { if ((await tablesOp({ op: 'edit', id, name: document.getElementById('v2tname').value })).ok) closeSheet() })
-    document.getElementById('v2tcollabgo').addEventListener('click', async () => { if ((await tablesOp({ op: 'edit', id, collab: document.getElementById('v2tcollab').value })).ok) closeSheet() })
-    body.querySelectorAll('[data-size]').forEach(b => b.addEventListener('click', async () => { if ((await tablesOp({ op: 'edit', id, size: +b.dataset.size })).ok) closeSheet() }))
+    if (!split) document.getElementById('v2tcollabgo').addEventListener('click', async () => { if ((await tablesOp({ op: 'edit', id, collab: document.getElementById('v2tcollab').value })).ok) closeSheet() })
+    // 改小（0.65.2，顧問裁示）：伺服器回 confirm＋moving（會移出的名牌）＋movingIds（0.65.3）→ 這顆換成「再按一次確定」；按第二次才帶 force。按別顆人數，前一顆的確認作廢
+    const sizeBs = [...body.querySelectorAll('[data-size]')]
+    const sizeLabel = n => `${n} 人`
+    sizeBs.forEach(b => b.addEventListener('click', async () => {
+      const n = +b.dataset.size, sure = !!b.dataset.sure
+      sizeBs.forEach(x => { if (x !== b && x.dataset.sure) { delete x.dataset.sure; delete x._expect; x.classList.remove('danger'); x.textContent = sizeLabel(+x.dataset.size) } })
+      // 0.65.3（顧問裁示）：第二次帶 expect＝第一次看到的 movingIds；名單變了伺服器不改、再回 confirm，這顆換成新名單
+      const r = await tablesOp({ op: 'edit', id, size: n, ...(sure ? { force: true, ...(Array.isArray(b._expect) ? { expect: b._expect } : {}) } : {}) })
+      if (r.ok) { closeSheet(); return }
+      if (r.confirm && Array.isArray(r.moving)) { b.dataset.sure = '1'; b._expect = Array.isArray(r.movingIds) ? r.movingIds : undefined; b.classList.add('danger'); b.textContent = `再按一次確定改成 ${n} 人（會移出：${r.moving.join('、')}）` }
+    }))
     const del = document.getElementById('v2del')
     del.addEventListener('click', async () => {
       if (!del.dataset.sure) { del.dataset.sure = '1'; del.classList.add('sure'); del.textContent = `再按一次確定刪除「${t.name}」（坐在這裡的人會改坐別處）`; return } // 0.63.60：寫出桌名，免得刪錯桌
@@ -1613,51 +1709,6 @@
     })
   }
   // ---------- 同桌共用筆記（roadmap 第 11 項，0.62.10）：手機上看是一份；待你決定放最上面（紅點＋數量）；最下面「📝 交代」 ----------
-  // ---------- 整桌開會（roadmap 第 9 項，0.62.12）：題目、參與者（預設全桌、主管一定在）、送出前提示用量 ----------
-  function openTableMeet(id) {
-    const t = ((st && st.tables) || []).find(x => x.id === id); if (!t) return
-    const ppl = (st && st.people) || [], members = (t.members || []).map(m => ppl.find(p => p.id === m)).filter(Boolean)
-    // 選單美術第三批（ref3-H3）：參與者一人一列（頭像、名字、主持人標籤、切角勾選框）；按「開會」先出確認卡（確定開會／取消）
-    sheet(`${t.label || t.name}：開會`,
-      `<label>題目</label><input id="v2mtopic" maxlength="40" placeholder="例：本週計畫">` +
-      `<h3 class="sec line"><i class="ico meeting"></i>參與者</h3>` +
-      members.map(p => `<label class="v2mrow"><span class="pav" style="background-image:url('${src(faceOf(p) + '_front')}')"></span><span class="v2mname">${p.role === 'manager' ? '★ ' : ''}${esc(p.plate)}</span>${p.role === 'manager' ? '<span class="v2mhost">主持人</span>' : ''}<input type="checkbox" class="v2mwho" value="${esc(p.id)}" checked${p.role === 'manager' ? ' disabled' : ''}></label>`).join('') +
-      `<div class="note" id="v2mcost"></div><button class="mbtn go" id="v2mgo">開會</button>` +
-      `<div id="v2msure" hidden><div class="mcard amber v2msure"><i class="ico hourglass"></i><div><b>確定開會？</b><span id="v2msuretxt"></span></div></div>` +
-      `<div class="mline"><button class="mbtn go" id="v2mgo2">確定開會</button><button class="mbtn" id="v2mno">取消</button></div></div>`)
-    const who = () => [...document.querySelectorAll('.v2mwho')].filter(c => c.checked).map(c => c.value)
-    const go = document.getElementById('v2mgo'), sure = document.getElementById('v2msure')
-    const cost = () => { const n = who().length; document.getElementById('v2mcost').textContent = `${n} 位參與，會花 ${n} 份用量。`; sure.hidden = true; go.hidden = false }
-    document.querySelectorAll('.v2mwho').forEach(c => c.addEventListener('change', cost)); cost()
-    go.addEventListener('click', () => {
-      const topic = document.getElementById('v2mtopic').value.trim()
-      if (!topic) { toast('先寫題目'); return }
-      const n = who().length
-      if (n < 2) { toast('至少要兩位參與'); return }
-      document.getElementById('v2msuretxt').textContent = `${n} 位參與，會花 ${n} 份用量。`
-      sure.hidden = false; go.hidden = true
-    })
-    document.getElementById('v2mno').addEventListener('click', cost)
-    const go2 = document.getElementById('v2mgo2')
-    go2.addEventListener('click', async () => {
-      const topic = document.getElementById('v2mtopic').value.trim()
-      go2.disabled = true
-      const r = await PO().post('/table-meet', { table: id, topic, ids: who() })
-      go2.disabled = false
-      toast(r.text || r.error || '沒有回應')
-      if (r.ok) { closeSheet(); PO().load() }
-    })
-  }
-  async function showMeetingResult(mid) {
-    // 選單美術第三批（ref3-H4）：結論一張卡、會議資料夾路徑框；從通知列按「看結論」時先收起通知列（不然結論頁被它蓋住）
-    hideHelpBar()
-    const tok = sheet('會議結論', PO().LOADING)
-    let j = { ok: false }
-    try { j = await (await fetch(`/meeting.json?id=${encodeURIComponent(mid)}${PO().demo ? '&demo=' + PO().demoN : ''}`, { cache: 'no-store' })).json() } catch {}
-    if (PO().sheetId() !== tok) return
-    if (!j.ok) { sheet('會議結論', loadErr(j.text || '讀不到結論'), true); return }
-    sheet(`${j.label}：${j.topic}`, `<div class="mcard v2mres"><b class="big">會議結論</b><div class="md">${PO().md ? PO().md(j.text) : `<div class="v2npre">${esc(j.text)}</div>`}</div></div>${j.dir ? `<h3 class="sec">會議資料夾</h3><div class="v2path">${esc(j.dir)}</div>` : ''}`, true)
-  }
 
   const TASK_CLS = { waiting: 'wait', doing: 'doing', done: 'done', stuck: 'stuck' }
   function taskCards(tk) {
@@ -1687,7 +1738,6 @@
         `<div class="mline"><input id="v2nask" maxlength="2000" placeholder="輸入新的交代…（直接記下來、傳給主管）"><button class="mbtn go" id="v2naskgo">交代</button></div></div>`) +
       // 任務卡片（第 10 項）：主管用 office_task 登記、各人更新自己那份；全部完成收進「已完成」（7 天）
       hsec('task', `任務${j.tasks && j.tasks.active.length ? `<span class="v2pill">進行中 ${j.tasks.active.length} 件</span>` : ''}`, taskCards(j.tasks)) +
-      hsec('minutes', '會議紀錄', j.meetings && j.meetings.length ? j.meetings.map(m => `<details class="v2meetlog"><summary class="mrow ic"><i class="ico ${m.done ? 'minutes' : 'meeting'}"></i><span><b>${esc(m.name)}</b><small>${m.done ? '有結論' : '討論中／沒有結論'}・展開查看</small></span></summary>${m.result ? `<div class="mcard"><div class="v2npre">${esc(m.result)}</div></div>` : ''}</details>`).join('') : '<div class="note">還沒有整桌開會</div>') +
       hsec('', '分工與進度（自動）', j.auto.length ? j.auto.map(p => `<div class="v2nrow2${p.blocked ? ' stuck' : p.waiting ? ' wait' : ''}">${esc(p.plate)}・${roleZh[p.role] || '員工'}${p.title && p.title !== p.plate ? '・' + esc(p.title) : ''}・${esc(p.doing)}</div>`).join('') : '<div class="note">—</div>') +
       hsec('', '各人做到哪', j.progress.length ? j.progress.map(p => `<div class="mcard v2prog"><div class="v2ph"><b>${esc(p.plate)}</b>${p.head ? `<small>${esc(p.head)}</small>` : ''}</div>${p.head ? pre(p.text || '') : '<small>還沒有檢查點</small>'}</div>`).join('') : '<div class="note">—</div>') +
       hsec('', '主管寫的', !j.hasBoss ? '<div class="note">這桌還沒有主管</div>' : j.bossPart ? (!j.bossPart.scope && !j.bossPart.parts.length ? '<div class="note">主管還沒寫目標、交接紀錄、重要檔案</div>' : `<div class="mcard">${j.bossPart.scope ? `<small>範圍</small>${pre(j.bossPart.scope)}` : ''}${j.bossPart.parts.map(p => `<b>${esc(p.title)}</b>${pre(p.text)}`).join('')}</div>`) : '<div class="note">主管還沒寫</div>') +
@@ -1726,7 +1776,7 @@
       const said = (p.reply && p.reply.text || '').trim(), lines = said.split('\n'), more = lines.length > 3
       if (isDone) return `<div class="v2wcard done" data-id="${esc(p.id)}"><div class="v2wname"><span>${esc(p.plate)}</span><span class="v2wtag">已回</span></div></div>`
       return `<div class="v2wcard" data-id="${esc(p.id)}">` +
-        `<div class="v2wname"><span class="pav" style="background-image:url('${src(faceOf(p) + '_front')}')"></span><span class="pt"><b>${esc(p.plate)}</b><small class="wait">等了 ${mins(p.since)} 分鐘</small></span></div>` +
+        `<div class="v2wname"><span class="pav" style="background-image:url('${src('face_' + faceOf(p))}')"></span><span class="pt"><b>${esc(p.plate)}</b><small class="wait">等了 ${mins(p.since)} 分鐘</small></span></div>` +
         (said ? `<div class="v2wsaid${more ? ' more' : ''}">${esc(lines.slice(0, 3).join('\n'))}${more ? '<span class="v2wmore">展開</span>' : ''}</div><div class="v2wfull">${esc(said)}</div>` : '<div class="v2wsaid">（沒有最後的話）</div>') +
         (isDone ? '' : `<textarea class="v2wtext" rows="1" maxlength="3800" placeholder="輸入給這位的回覆…"></textarea>` +
           `<div class="v2wbtns"><button class="mbtn go v2wsend">送出</button><button class="mbtn v2wq" data-q="繼續">繼續</button><button class="mbtn v2wq" data-q="照你建議的">照你建議的</button></div>`) +
@@ -1896,7 +1946,7 @@
   document.body.appendChild(hr)
   const MODE_HR = { typing: ['工作中', 'work'], thinking: ['工作中', 'work'], reading: ['工作中', 'work'], idle: ['閒置', 'idle'], done: ['剛做完', 'done'], blocked: ['卡住了', 'err'], waiting: ['等你回覆', 'wait'] }
   const minsAgo = t => { if (!t) return ''; const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 60 ? `${m} 分鐘` : `${Math.round(m / 60)} 小時` }
-  const avatar = p => `<span class="hr-av" style="background-image:url('${src(faceOf(p) + '_front')}')"></span>`
+  const avatar = p => `<span class="hr-av" style="background-image:url('${src('face_' + faceOf(p))}')"></span>`
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0)
   const star = p => p.role === 'manager' ? '<i class="hr-star">★</i>' : ''
   const waitRow = p => `<button class="hr-row" data-id="${esc(p.id)}" data-act="chat">${avatar(p)}<span class="hr-txt"><b>${star(p)}${esc(p.plate)}</b><small><em class="hr-chip wait">${p.approval ? '等你核准' : '等你回覆'}</em>・${minsAgo(p.since)}${p.title ? `<span class="hr-wt">・${esc(p.title)}</span>` : ''}</small></span><span class="hr-go" aria-hidden="true">›</span></button>`

@@ -2,13 +2,14 @@ import { test, expect } from 'claude-code/testing'
 import { PALETTE as C, drawScene, encode } from './scene'
 import { cases, fnv } from './scenarios'
 
-// 用 git show 9fe6804（0.13.2）的 scene.ts 對同一份 scenarios.ts 算出來的，不是拿現在的程式碼自己產生
-const RASTER_0132: Record<string, string> = {"empty-112-0":"d2edb397","one-112-0":"1b328711","max-112-0":"d3d3d3f7","night-112-0":"42bb6e67","bird-112-0":"7bad9be4","empty-112-7":"faf76ece","one-112-7":"394ca9a5","max-112-7":"cdd695cd","night-112-7":"1b9ffe75","bird-112-7":"74db4576","empty-80-0":"128f13e4","one-80-0":"8f2ca25f","max-80-0":"66143962","night-80-0":"76f3e9f3","bird-80-0":"f4c885ff","empty-80-7":"15aa6d4d","one-80-7":"02d9adaf","max-80-7":"5a9c9a77","night-80-7":"52c2efd8","bird-80-7":"7ec2b400","empty-60-0":"aa09cb46","one-60-0":"b4b6f88d","max-60-0":"144c8216","night-60-0":"ecac569d","bird-60-0":"b8ff13ac","empty-60-7":"374ae2c3","one-60-7":"1ea839e9","max-60-7":"3de81287","night-60-7":"8d76a9c9","bird-60-7":"e34076cf","empty-48-0":"cf7110e5","one-48-0":"5fc2d7b4","max-48-0":"f297b96e","night-48-0":"96286f8f","bird-48-0":"b159ad9c","empty-48-7":"e6dfdfc6","one-48-7":"a2e76506","max-48-7":"46ef4be8","night-48-7":"6247b040","bird-48-7":"bbf7f94e"}
+// 0.65.4 C：終端機的人改照角色配色（scene.ts 的 LOOK）；0.65.5 拿掉開會：最大情境不再有人坐進會議室，max-* 八格跟著變。
+// 0.65.5 合併時重算：用 v0.65.4（535738a）的 scene.ts 對 nomeeting（d28c747）的 scenarios.ts 算 40 格，不是拿合併後的程式自己產生
+const RASTER_0655: Record<string, string> = {"empty-112-0":"d2edb397","one-112-0":"79ad9eed","max-112-0":"84903348","night-112-0":"aaf4d634","bird-112-0":"1b2b1ea1","empty-112-7":"faf76ece","one-112-7":"dc2e3269","max-112-7":"b0ce05e7","night-112-7":"d1bd7556","bird-112-7":"48e92a5f","empty-80-0":"128f13e4","one-80-0":"c21ef66f","max-80-0":"95209d94","night-80-0":"8f7f7faa","bird-80-0":"dedd7ed2","empty-80-7":"15aa6d4d","one-80-7":"3c77b7ff","max-80-7":"49dc4e1b","night-80-7":"295c5841","bird-80-7":"171c0632","empty-60-0":"aa09cb46","one-60-0":"a5bf6a4d","max-60-0":"c490c474","night-60-0":"d6e0fb24","bird-60-0":"ba887061","empty-60-7":"374ae2c3","one-60-7":"d9960729","max-60-7":"383a1db5","night-60-7":"51c1521c","bird-60-7":"9582030e","empty-48-0":"cf7110e5","one-48-0":"6c3bdf30","max-48-0":"bbdc6720","night-48-0":"3bbdf0ef","bird-48-0":"b96d8a8e","empty-48-7":"e6dfdfc6","one-48-7":"dc243ea2","max-48-7":"54453d0c","night-48-7":"a47a51a0","bird-48-7":"13c22813"}
 
-test('terminal (Raster) picture is byte-for-byte the same as 0.13.2 in every case', () => {
+test('terminal (Raster) picture is byte-for-byte the same as 0.65.5 in every case (0.65.4 colours, no meeting room)', () => {
   const got: Record<string, string> = {}
   for (const c of cases()) got[c.name] = fnv(encode(drawScene(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts)))
-  expect(got).toEqual(RASTER_0132)
+  expect(got).toEqual(RASTER_0655)
 })
 
 import type { Coworker } from '../types'
@@ -17,7 +18,7 @@ import { drawVector, fitText, textWidth, vectorSvg, type Shape } from './vector'
 
 const svgOf = (c: ReturnType<typeof cases>[number]) => vectorSvg(drawVector(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts))
 
-test('every case, up to 30 people + cat + planes + meeting + queue at 112x80, stays under the Svg limit', () => {
+test('every case, up to 30 people + cat + planes + queue at 112x80, stays under the Svg limit', () => {
   let biggest = 0
   for (const c of cases()) {
     const s = svgOf(c)
@@ -58,7 +59,7 @@ test('every seated or standing person gets exactly one nameplate', () => {
 
 const one = (mode: Coworker['mode'], frame = 0) => drawVector([{ id: 'x', name: 'x', mode, tool: '', isMe: false, role: 'staff' }], frame, 60, 44).shapes
 type Sprite = Extract<Shape, { k: 'sprite' }>
-const people = (shapes: Shape[]) => shapes.filter((s): s is Sprite => s.k === 'sprite' && /^p\ds\d(l?[ab]|k)?$/.test(s.id))
+const people = (shapes: Shape[]) => shapes.filter((s): s is Sprite => s.k === 'sprite' && /^p(claude|chatgpt|gemini|deepseek)(l?[ab]|k)?$/.test(s.id))
 
 test('faces: waiting has a question mark, error sweats and shakes, thinking has a bubble, done hops, typing bobs, idle dozes', () => {
   expect(one('waiting').some(s => s.k === 'text' && s.text === '?')).toBe(true)
@@ -141,7 +142,7 @@ test('meeting-room nameplates stay inside the room, below the wall', () => {
 })
 
 // ---- 0.15.0：2dPig 素材 ----
-import { SHEET_PNG, SHIRTS, SPRITES } from './sheet'
+import { SHEET_PNG, SPECIES, SPRITES } from './sheet'
 import { lookOf } from './vector'
 
 const sprites = (v: ReturnType<typeof drawVector>) => v.shapes.concat(v.glow).filter((s): s is Sprite => s.k === 'sprite')
@@ -167,15 +168,16 @@ test('the largest case stays under the Svg limit (2026-10-27: 65,971 characters 
   }
 })
 
-test('looks: one of 5 people by name hash, shirt colour varies beyond 5, managers wear the suit, stable across frames', () => {
-  const crew = Array.from({ length: 30 }, (_, i) => ({ name: `peer-${i}`, role: 'staff' as const }))
-  const looks = crew.map(lookOf)
-  expect(new Set(looks.map(l => l.person)).size).toBe(5)
-  expect(new Set(looks.map(l => `${l.person}/${l.shirt}`)).size).toBeGreaterThan(10)
-  expect(looks.every(l => l.shirt < 7)).toBe(true)
-  expect(lookOf({ name: 'office', role: 'manager' }).shirt).toBe(8)
-  expect(lookOf({ name: 'research', role: 'staff', kind: 'agy' }).shirt).toBe(7)
-  expect(lookOf({ name: '實作4', role: 'staff' })).toEqual(lookOf({ name: '實作4', role: 'staff' }))
+test('0.65.4 looks: by species (same as the phone), MG1 cells exist for every species and frame, stable across frames', () => {
+  expect(lookOf({}).species).toBe('claude')
+  expect(lookOf({ kind: 'codex' }).species).toBe('chatgpt')
+  expect(lookOf({ kind: 'agy' }).species).toBe('gemini')
+  expect(lookOf({ kind: 'deepseek' }).species).toBe('deepseek')
+  for (const sp of SPECIES) for (const f of ['', 'a', 'b', 'la', 'lb', 'k']) expect(SPRITES[`p${sp}${f}` as keyof typeof SPRITES]).toEqual([expect.any(Number), expect.any(Number), 20, 25])
+  expect(Object.keys(SPRITES).filter(k => /^p\ds\d/.test(k))).toEqual([]) // 2dPig 人物格（p<人>s<上衣>）不在了
+  const kinds = [undefined, 'codex', 'agy']
+  const ids = people(drawVector(kinds.map((kind, i) => ({ id: `k${i}`, name: `peer-${i}`, mode: 'idle', tool: '', isMe: false, role: i ? 'staff' : 'manager', kind }) as Coworker), 0, 60, 44).shapes).map(s => s.id.replace(/(l?[ab]|k)$/, ''))
+  expect(new Set(ids)).toEqual(new Set(['pclaude', 'pchatgpt', 'pgemini']))
   const who: Coworker = { id: 'a', name: 'peer-3', mode: 'idle', tool: '', isMe: false, role: 'staff' }
   const id = (f: number) => people(drawVector([who], f, 60, 44).shapes)[0].id
   expect(id(0)).toBe(id(5))
@@ -219,19 +221,11 @@ test('B2: cups on the desks stay clear of the nameplates', () => {
   }
 })
 
-test('B3: managers wear the suit but each has a different face', () => {
-  for (const c of cases().filter(c => c.name.startsWith('max') || c.name.startsWith('night'))) {
-    const ids = people(drawVector(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts).shapes).map(s => s.id.replace(/(l?[ab]|k)$/, '')).filter(id => id.endsWith(`s${SHIRTS - 1}`))
-    expect(ids.length).toBeGreaterThan(0)
-    expect(new Set(ids).size).toBe(ids.length)
-  }
-})
-
 test('B4: people queuing at the counter are drawn in front of the pet', () => {
   for (const c of cases().filter(c => c.name.startsWith('max'))) {
     const v = drawVector(c.crew, c.frame, c.width, c.rows, c.walkers, c.seating, c.opts)
     const order = v.shapes.map(s => (s.k === 'sprite' ? s.id : ''))
-    const queueIds = new Set(['s6', 's14'].map(id => lookOf(c.crew.find(x => x.id === id)!)).map(l => `p${l.person}s${l.shirt}`))
+    const queueIds = new Set(['s6', 's14'].map(id => lookOf(c.crew.find(x => x.id === id)!)).map(l => `p${l.species}`))
     expect(order.indexOf('cat')).toBeGreaterThanOrEqual(0)
     expect(order.findLastIndex(id => queueIds.has(id))).toBeGreaterThan(order.indexOf('cat'))
   }
@@ -270,11 +264,11 @@ test('walking: legs alternate every frame, side frames and a flip when going lef
   expect(walk(across, 2).id).toMatch(/lb$/)
   expect(walk(across, 1).flip).toBe(true) // 往右走：側走格翻面
   expect(walk(back, 1).flip).toBeUndefined() // 往左走：素材側走格本來就朝左
-  expect(walk(down, 1).id).toMatch(/\d[ab]$/) // 上下走：正面
+  expect(walk(down, 1).id).toMatch(/^p(claude|chatgpt|gemini|deepseek)[ab]$/) // 上下走：正面
   expect(walk(down, 1).id).not.toBe(walk(down, 2).id)
   expect(walk(down, 1).y).not.toBe(walk(down, 2).y) // 1 素材像素起伏
   const seated = people(drawVector([{ ...who, mode: 'typing' }], 1, 80, 50).shapes)[0]
-  expect(seated.id).toMatch(/s\d$/) // 坐著打字不用走路格
+  expect(seated.id).toMatch(/^p(claude|chatgpt|gemini|deepseek)k?$/) // 坐著打字不用走路格
 })
 
 import { bigCrew } from './scenarios'
@@ -344,7 +338,17 @@ test('codex: X badge after the nameplate, same shirt as other non-Claude agents'
   const texts = drawVector(crew, 0, 60, 44).labels.flatMap(l => (l.k === 'text' ? [l.text] : []))
   expect(texts.filter(t => t === 'X')).toHaveLength(1)
   expect(texts.filter(t => t === 'G')).toHaveLength(0)
-  expect(lookOf({ name: 'reviewer', role: 'staff', kind: 'codex' }).shirt).toBe(lookOf({ name: 'reviewer', role: 'staff', kind: 'agy' }).shirt)
+  expect(lookOf({ kind: 'codex' }).species).toBe('chatgpt')
+})
+
+test('smallfix: only agy gets G and only Codex gets X; other kinds such as deepseek get no badge (0.65.4 known issue)', () => {
+  const crew: Coworker[] = [
+    { id: 'd', name: 'deepwork', mode: 'idle', tool: '', isMe: false, role: 'staff', kind: 'deepseek' },
+    { id: 'c', name: 'office', mode: 'idle', tool: '', isMe: false, role: 'staff' },
+  ]
+  const texts = drawVector(crew, 0, 60, 44).labels.flatMap(l => (l.k === 'text' ? [l.text] : []))
+  expect(texts.filter(t => t === 'G' || t === 'X')).toHaveLength(0)
+  expect(texts.some(t => t.startsWith('deepwo'))).toBe(true)
 })
 
 // ---- 0.48.0／0.48.1：名牌下的 context 條 ----
@@ -378,4 +382,44 @@ test('ctx bar: green under 80, yellow from 80, red from 90; label says percent a
   expect(three.rects).toHaveLength(4) // 主管桌、員工各一條（灰底＋填色），沒有值的不畫
   expect(three.rects.map(r => r.fill)).toContain(0xe02f3f)
   expect(three.rects.map(r => r.fill)).toContain(0xffb000)
+})
+
+// ---- 0.65.4（顧問）：簡化畫面換成 MG1 縮圖後，160／170／240 人最壞情況（每人都在等你回覆、名牌都長、四種角色都有）字數 ----
+// 照面板（register.tsx）的做法：太長就縮小場景（寬 −12、高 −8）再畫，最多 4 次。座位數由場景大小決定，坐不下的人不畫，所以人數再多字數也不會再長
+test('0.65.4 (advisor): the simple picture with MG1 minis fits 131,072 at 160, 170 and 240 people, worst case (all waiting, long names, all four species), within the panel\'s shrink-and-retry', () => {
+  const kinds = [undefined, 'codex', 'agy', 'deepseek']
+  for (const n of [160, 170, 240]) {
+    const crew = bigCrew(n).map((c, i) => ({ ...c, mode: 'waiting' as const, name: `${c.name}很長很長的名牌${i}`, ...(c.role === 'manager' ? {} : { kind: kinds[i % 4] }) }))
+    for (const [w0, r0] of [[112, 80], [112, 200], [160, 120]]) {
+      let w = w0, r = r0, len = Infinity, drawn = 0, sp = 0, steps: string[] = []
+      for (let t = 0; t < 4 && len > SVG_MAX; t++) {
+        if (t) { w = Math.max(48, w - 12); r = Math.max(40, r - 8) }
+        setSpread(r > 100)
+        const v = drawVector(crew, 0, w, r, [], assignSeats(crew, w, r), {})
+        setSpread(false)
+        len = vectorSvg(v).length
+        drawn = people(v.shapes).length
+        sp = new Set(people(v.shapes).map(p => p.id.replace(/(l?[ab]|k)$/, ''))).size
+        steps.push(`${w}x${r} ${len}`)
+      }
+      console.log(`0.65.4 simple picture, ${n} people from ${w0}x${r0}: ${steps.join(' -> ')} (${drawn} people drawn)`)
+      expect(len).toBeLessThanOrEqual(SVG_MAX)
+      expect(drawn).toBeGreaterThan(20) // 真的畫了一群人
+      expect(sp).toBe(4) // 四種角色都在
+    }
+  }
+})
+
+// ---- 0.65.4 C：終端機的人照角色用 MG1 主色（頭髮 3×3、上衣 7×2），不再照名字挑 ----
+test('0.65.4 C: terminal people take hair and shirt colours from their species, the same for every name', () => {
+  const LOOK = { claude: [0xfb7b33, 0xfce0c2], chatgpt: [0xe7d3e9, 0xc5a7c4], gemini: [0x8974f0, 0x513786], deepseek: [0x4c5195, 0x2d2c55] } as const
+  const kinds = { claude: undefined, chatgpt: 'codex', gemini: 'agy', deepseek: 'deepseek' } as const
+  for (const [sp, [hair, shirt]] of Object.entries(LOOK)) {
+    for (const name of ['peer-1', '實作4', 'office']) {
+      const who: Coworker = { id: name, name, mode: 'idle', tool: '', isMe: false, role: 'staff', ...(kinds[sp as keyof typeof kinds] ? { kind: kinds[sp as keyof typeof kinds] } : {}) }
+      const px = Array.from(drawScene([who], 0, 60, 44).px)
+      expect(px.filter(c => c === hair).length).toBeGreaterThanOrEqual(8) // 3×3 頭髮（一點反光）
+      expect(px.filter(c => c === shirt).length).toBeGreaterThanOrEqual(5) // 7×2 上衣（兩角陰影）
+    }
+  }
 })

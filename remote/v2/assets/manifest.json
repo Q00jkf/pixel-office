@@ -1,36 +1,4 @@
 {
- "claude_front": {
-  "w": 300,
-  "h": 305
- },
- "claude_back": {
-  "w": 300,
-  "h": 303
- },
- "deepseek_front": {
-  "w": 300,
-  "h": 311
- },
- "deepseek_back": {
-  "w": 300,
-  "h": 316
- },
- "chatgpt_front": {
-  "w": 300,
-  "h": 294
- },
- "chatgpt_back": {
-  "w": 300,
-  "h": 295
- },
- "gemini_front": {
-  "w": 300,
-  "h": 309
- },
- "gemini_back": {
-  "w": 300,
-  "h": 304
- },
  "desk": {
   "w": 519,
   "h": 362
@@ -168,17 +136,9 @@
   "w": 435,
   "h": 160
  },
- "ctable2": {
-  "w": 900,
-  "h": 1169
- },
  "ctable4": {
-  "w": 900,
-  "h": 610
- },
- "ctable6": {
-  "w": 900,
-  "h": 461
+  "w": 450,
+  "h": 396
  },
  "ctable8": {
   "w": 900,
@@ -189,133 +149,52 @@
   "h": 555
  },
  "tables_geom": {
-  "ctable2": {
-   "w": 900,
-   "h": 1169,
-   "desk_top": 242,
-   "cols": [
-    {
-     "lid": [
-      298,
-      202,
-      602,
-      378
-     ],
-     "cx": 450.0,
-     "scr": [
-      321,
-      487,
-      579,
-      634
-     ],
-     "chair_top": 694,
-     "chair_bottom": 1150
-    }
-   ]
-  },
   "ctable4": {
-   "w": 900,
-   "h": 610,
-   "desk_top": 146,
+   "w": 450,
+   "h": 396,
+   "desk_top": 119,
    "cols": [
     {
      "lid": [
-      194,
-      99,
-      356,
-      192
+      79,
+      64,
+      184,
+      124
      ],
-     "cx": 275.0,
+     "cx": 131.5,
      "scr": [
-      206,
-      250,
-      344,
-      328
+      86,
+      162,
+      176,
+      214
      ],
-     "chair_top": 359,
-     "chair_bottom": 598
+     "chair_top": 233,
+     "chair_bottom": 387
     },
     {
      "lid": [
-      544,
-      99,
-      706,
-      191
+      265,
+      64,
+      370,
+      124
      ],
-     "cx": 625.0,
+     "cx": 317.5,
      "scr": [
-      555,
-      250,
-      693,
-      329
+      272,
+      162,
+      363,
+      214
      ],
-     "chair_top": 359,
-     "chair_bottom": 598
+     "chair_top": 233,
+     "chair_bottom": 387
     }
-   ]
-  },
-  "ctable6": {
-   "w": 900,
-   "h": 461,
-   "desk_top": 107,
-   "cols": [
-    {
-     "lid": [
-      138,
-      74,
-      263,
-      144
-     ],
-     "cx": 200.5,
-     "scr": [
-      147,
-      187,
-      253,
-      247
-     ],
-     "chair_top": 280,
-     "chair_bottom": 449
-    },
-    {
-     "lid": [
-      388,
-      74,
-      512,
-      144
-     ],
-     "cx": 450.0,
-     "scr": [
-      398,
-      187,
-      503,
-      247
-     ],
-     "chair_top": 280,
-     "chair_bottom": 449
-    },
-    {
-     "lid": [
-      638,
-      74,
-      763,
-      144
-     ],
-     "cx": 700.5,
-     "scr": [
-      648,
-      187,
-      753,
-      247
-     ],
-     "chair_top": 280,
-     "chair_bottom": 449
-    }
-   ]
+   ],
+   "far_edge_y": 111
   },
   "ctable8": {
    "w": 900,
    "h": 396,
-   "desk_top": 91,
+   "desk_top": 119,
    "cols": [
     {
      "lid": [
@@ -385,12 +264,13 @@
      "chair_top": 233,
      "chair_bottom": 387
     }
-   ]
+   ],
+   "far_edge_y": 111
   },
   "office2": {
    "w": 900,
    "h": 555,
-   "desk_top": 171,
+   "desk_top": 199,
    "cols": [
     {
      "lid": [
@@ -410,7 +290,8 @@
      ],
      "cx": 654.5
     }
-   ]
+   ],
+   "far_edge_y": 222
   }
  },
  "sofa_set": {
@@ -437,13 +318,360 @@
   "w": 352,
   "h": 352
  },
- "ctable2_over": {
-  "w": 900,
-  "h": 1169
- },
  "office2_over": {
   "w": 900,
   "h": 555
+ },
+ "face_claude": {
+  "w": 128,
+  "h": 128
+ },
+ "face_chatgpt": {
+  "w": 128,
+  "h": 128
+ },
+ "face_gemini": {
+  "w": 128,
+  "h": 128
+ },
+ "face_deepseek": {
+  "w": 128,
+  "h": 128
+ },
+ "ctable4_over": {
+  "w": 450,
+  "h": 396
+ },
+ "ctable8_over": {
+  "w": 900,
+  "h": 396
+ },
+ "chair_back": {
+  "w": 208,
+  "h": 244
+ },
+ "work_claude_down_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_sit_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_0_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_1_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_2_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_down_3_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_up_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_up_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_up_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_up_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_claude_up_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_sit_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_0_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_1_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_2_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_down_3_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_up_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_up_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_up_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_up_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_chatgpt_up_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_sit_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_sit_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_0_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_0_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_1_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_1_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_2_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_2_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_3_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_down_3_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_sit_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_0_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_1_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_2_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_gemini_up_3_holo": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_sit_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_0_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_1_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_2_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_down_3_desk": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_up_sit": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_up_0": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_up_1": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_up_2": {
+  "w": 224,
+  "h": 256
+ },
+ "work_deepseek_up_3": {
+  "w": 224,
+  "h": 256
+ },
+ "work_holo_alpha": 0.129,
+ "work_lights": {
+  "claude": {
+   "down": [
+    0.0,
+    -10.42
+   ],
+   "up": [
+    11.437,
+    -20.397
+   ]
+  },
+  "chatgpt": {
+   "down": [
+    11.25,
+    -8.594
+   ],
+   "up": [
+    -6.875,
+    -24.375
+   ]
+  },
+  "gemini": {
+   "down": [
+    0.0,
+    -2.812
+   ],
+   "up": [
+    -12.937,
+    -19.047
+   ]
+  },
+  "deepseek": {
+   "down": [
+    0.0,
+    -8.984
+   ],
+   "up": [
+    11.859,
+    -17.969
+   ]
+  }
  },
  "full_claude_down_rise_0": {
   "w": 224,
@@ -458,10 +686,6 @@
   "h": 256
  },
  "full_claude_down_rise_3": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_down_sit_0": {
   "w": 224,
   "h": 256
  },
@@ -482,22 +706,6 @@
   "h": 256
  },
  "full_claude_down_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_down_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_down_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_down_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_down_type_3": {
   "w": 224,
   "h": 256
  },
@@ -621,10 +829,6 @@
   "w": 224,
   "h": 256
  },
- "full_claude_up_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_claude_up_sitdown_0": {
   "w": 224,
   "h": 256
@@ -642,22 +846,6 @@
   "h": 256
  },
  "full_claude_up_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_up_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_up_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_up_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_claude_up_type_3": {
   "w": 224,
   "h": 256
  },
@@ -709,10 +897,6 @@
   "w": 224,
   "h": 256
  },
- "full_chatgpt_down_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_chatgpt_down_sitdown_0": {
   "w": 224,
   "h": 256
@@ -730,22 +914,6 @@
   "h": 256
  },
  "full_chatgpt_down_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_down_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_down_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_down_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_down_type_3": {
   "w": 224,
   "h": 256
  },
@@ -869,10 +1037,6 @@
   "w": 224,
   "h": 256
  },
- "full_chatgpt_up_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_chatgpt_up_sitdown_0": {
   "w": 224,
   "h": 256
@@ -890,22 +1054,6 @@
   "h": 256
  },
  "full_chatgpt_up_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_up_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_up_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_up_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_chatgpt_up_type_3": {
   "w": 224,
   "h": 256
  },
@@ -957,10 +1105,6 @@
   "w": 224,
   "h": 256
  },
- "full_gemini_down_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_gemini_down_sitdown_0": {
   "w": 224,
   "h": 256
@@ -978,22 +1122,6 @@
   "h": 256
  },
  "full_gemini_down_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_down_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_down_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_down_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_down_type_3": {
   "w": 224,
   "h": 256
  },
@@ -1117,10 +1245,6 @@
   "w": 224,
   "h": 256
  },
- "full_gemini_up_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_gemini_up_sitdown_0": {
   "w": 224,
   "h": 256
@@ -1138,22 +1262,6 @@
   "h": 256
  },
  "full_gemini_up_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_up_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_up_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_up_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_gemini_up_type_3": {
   "w": 224,
   "h": 256
  },
@@ -1205,10 +1313,6 @@
   "w": 224,
   "h": 256
  },
- "full_deepseek_down_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_deepseek_down_sitdown_0": {
   "w": 224,
   "h": 256
@@ -1226,22 +1330,6 @@
   "h": 256
  },
  "full_deepseek_down_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_down_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_down_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_down_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_down_type_3": {
   "w": 224,
   "h": 256
  },
@@ -1365,10 +1453,6 @@
   "w": 224,
   "h": 256
  },
- "full_deepseek_up_sit_0": {
-  "w": 224,
-  "h": 256
- },
  "full_deepseek_up_sitdown_0": {
   "w": 224,
   "h": 256
@@ -1386,22 +1470,6 @@
   "h": 256
  },
  "full_deepseek_up_stand_0": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_up_type_0": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_up_type_1": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_up_type_2": {
-  "w": 224,
-  "h": 256
- },
- "full_deepseek_up_type_3": {
   "w": 224,
   "h": 256
  },

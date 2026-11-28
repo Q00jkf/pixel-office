@@ -7,7 +7,7 @@
 
 | 我要改… | 檔 |
 |---|---|
-| hook、MCP 工具（`office_profile`／`office_roster`／`office_meeting`）、`/office` 指令、名單輸出 | `hooks/register.tsx` —— **全部邏輯都在這一支** |
+| hook、MCP 工具（`office_profile`／`office_roster`／`office_send`；`office_meeting` 2026-11-27 拿掉）、`/office` 指令、名單輸出 | `hooks/register.tsx` —— **全部邏輯都在這一支** |
 | 像素畫、座位配置、走路路徑、貓（終端機版） | `hooks/scene.ts` |
 | Desktop 畫面長相（素材圖、名牌、泡泡） | `hooks/vector.ts`；素材表由 `assets/build_sheet.py` 產生 `assets/office-sheet.png`＋`hooks/sheet.ts`（不要手改 sheet.ts） |
 | `Coworker` 等型別 | `types/index.d.ts` ← **不在 `hooks/` 裡** |
@@ -52,3 +52,4 @@ Codex、agy 的實測：非互動用 `codex exec -C <測試資料夾> -s workspa
 - **2026-10-29 `build_sheet.py` 沒有 `__main__` 守衛**：被 import 就會重產素材表
 - **2026-10-29 agy 外掛裝不上**：任何 agy 視窗開著時，外掛資料夾被它的 MCP 程序佔住，`agy plugin install` 失敗
 - **2026-11-14 同版號 `claude plugin update` 不會重新複製**：還沒發行、版號沒動又改了程式，要 `claude plugin uninstall pixel-office@pixel-office --scope user` 再 `install`，cache 才會是新的
+- **2026-11-27 e2e 心跳不要 `pkill -f`、舊分支沒有 `--stop`**：工程師和測試員會同時跑，`pkill -f fixture-home.js` 會把別人的心跳一起停掉。用 `node remote/tests/fixture-home.js --stop <dest>` 只停自己的，跑完用 `--clean <dest>` 刪假 HOME（伺服器把紀錄檔設成只能附加，`rm -rf` 刪不掉）。0.65.5 以前開的分支沒有 `--stop`，打了會建出一個叫 `--stop` 的資料夾：那些分支記下 PID 只 kill 那一個，或先 rebase 到新的 v2-integration。說明在 `remote/tests/fixtures/home/README.md`

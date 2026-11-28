@@ -4,17 +4,18 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { _setOpenRoleRun, sharedPid, agyByLaunch, agyInstalled, agyModeArgs, codexInstalled, hireWindows, initHr, LAUNCH_PREFIX, summonRole, type Person } from './hr'
+import { _setOpenRoleRun, sharedPid, agyByLaunch, agyInstalled, agyModeArgs, codexInstalled, hireWindows, initHr, _hrDeps, LAUNCH_PREFIX, summonRole, type Person } from './hr'
 import { resolveAgyPins } from './server'
 import { parseStore } from '../hooks/officeV2'
 
 const base = mkdtempSync(join(tmpdir(), 'po-agyhire-'))
 const work = join(base, 'work'), sess = join(base, 'sessions')
 for (const d of [work, sess]) mkdirSync(d, { recursive: true })
+const prevHr = _hrDeps() // 跑完還原（0.66.0：server.spec 在同一個 bun 程序裡會讀到這裡的 base）
 initHr({ base, hireConfigDir: () => join(base, 'cfg'), hireDirs: () => [{ name: '工作', path: work }], people: () => [] as Person[], sendCommand: () => undefined, port: () => 8782 })
 let calls: string[][] = []
 const old = _setOpenRoleRun(args => { calls.push(args); return { code: 0, out: JSON.stringify({ sid: 'agp-1234abcd', pid: 4242 }) + '\n', err: '' } })
-afterAll(() => { _setOpenRoleRun(old); rmSync(base, { recursive: true, force: true }) })
+afterAll(() => { _setOpenRoleRun(old); if (prevHr) initHr(prevHr); rmSync(base, { recursive: true, force: true }) })
 beforeEach(() => { calls = [] })
 const arg = (a: string[], k: string) => a[a.indexOf(k) + 1]
 const win = agyInstalled()
@@ -29,14 +30,14 @@ test('agyModeArgs：模型照帶（default 不帶）、投入程度可省、模�
 })
 
 test.skipIf(!win)('招聘 agy：帶 --agent agy、不帶 --session-id／--remote-control；英數字名字當名牌；不能當主管', () => {
-  const r = hireWindows({ agent: 'agy', name: 'QA1', model: 'gemini-3.8-flash-low', perm: 'auto', team: 'willy主管', task: '看一下' })
+  const r = hireWindows({ agent: 'agy', name: 'QA1', model: 'gemini-3.8-flash-low', perm: 'auto', team: '上層主管', task: '看一下' })
   expect(r.ok).toBe(true)
   expect(r.sid).toBe('agp-1234abcd')
   const a = calls[0]
   expect(arg(a, '--agent')).toBe('agy')
   expect(arg(a, '--role')).toBe('QA1')
   expect(arg(a, '--plate')).toBe('QA1')
-  expect(arg(a, '--team')).toBe('willy主管')
+  expect(arg(a, '--team')).toBe('上層主管')
   expect(arg(a, '--model')).toBe('gemini-3.8-flash-low')
   expect(a).toContain('--task-file')
   expect(a).not.toContain('--session-id')
@@ -79,7 +80,7 @@ test('resolveAgyPins：上線了就把座位換過去；30 分鐘沒來放掉', 
 // ---------- Windows 的 Codex（0.64.6）：同一套 open_role.py --agent codex＋暫代 id cxw- ----------
 test.skipIf(!(process.platform === 'win32' && codexInstalled()))('招聘 Codex（Windows）：--agent codex、權限用 --agent-arg 帶、檢查點與開場句；不能當主管', () => {
   _setOpenRoleRun(args => { calls.push(args); return { code: 0, out: JSON.stringify({ sid: 'cxw-1234abcd', pid: 4243 }) + '\n', err: '' } })
-  const r = hireWindows({ agent: 'codex', name: 'Cx1', perm: 'default', team: 'willy主管', task: '看一下' }, { cpFile: join(work, 'cp', 'Cx1.md') })
+  const r = hireWindows({ agent: 'codex', name: 'Cx1', perm: 'default', team: '上層主管', task: '看一下' }, { cpFile: join(work, 'cp', 'Cx1.md') })
   expect(r.ok).toBe(true)
   expect(r.sid).toBe('cxw-1234abcd')
   const a = calls[0]
@@ -107,7 +108,7 @@ test('sharedPid：Windows 不叫 ps（PowerShell 開的伺服器沒有 ps，0.64
 
 for (const plugin of ['agy/agy_office.py', 'codex/codex_office.py']) {
   test(`resolve_team（${plugin}）：只能掛在線主管；全名、名牌照認，部分名字只對到一位才認，其他報錯`, () => {
-    const crew = [{ role: 'manager', agent: '接手GUANGUAN主管位置', name: '接手GUANGUAN' }, { role: 'manager', agent: 'willy主管', name: 'willy主管' }, { role: 'manager', agent: 'willy設計', name: 'willy設計' }, { role: 'staff', agent: 'GUANGUANx' }]
+    const crew = [{ role: 'manager', agent: '接手GUANGUAN主管位置', name: '接手GUANGUAN' }, { role: 'manager', agent: '示範上層', name: '示範上層' }, { role: 'manager', agent: '示範設計', name: '示範設計' }, { role: 'staff', agent: 'GUANGUANx' }]
     const code = [
       'import sys, json, runpy',
       "sys.stdout.reconfigure(encoding='utf-8')",
@@ -121,7 +122,7 @@ for (const plugin of ['agy/agy_office.py', 'codex/codex_office.py']) {
     expect(py('接手GUANGUAN主管位置')).toEqual({ team: '接手GUANGUAN主管位置' })
     expect(py('接手GUANGUAN [5162ca]')).toEqual({ team: '接手GUANGUAN主管位置' })
     expect(py('GUANGUAN')).toEqual({ team: '接手GUANGUAN主管位置' })
-    expect(py('willy').error).toContain('willy主管, willy設計') // 對到兩位以上不猜
+    expect(py('示範').error).toContain('示範上層, 示範設計') // 對到兩位以上不猜
     expect(py('GUANGUANx').error).toContain('No online manager') // 員工不算主管
     expect(py('nobody').error).toContain('team was not changed')
   })

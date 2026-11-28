@@ -144,7 +144,7 @@ export function helpersOf(list: Helper[], boss: string, table: number | undefine
 export function helperView(now = Date.now(), office?: { people: Person[]; tables: Table[] }) {
   const { people, tables } = office ?? D.office()
   const label = (id?: number) => { const t = tables.find(x => x.id === id); return t ? t.label || t.name : undefined }
-  // 請求資料夾是各間辦公室（8767、第二間辦公室…）共用的：只顯示這間辦公室看得到的主管送的
+  // 請求資料夾是各間辦公室（8767、第二間…）共用的：只顯示這間辦公室看得到的主管送的
   const asks = pendingAsks(now).filter(a => people.some(p => p.id === a.from)).map(a => {
     const boss = people.find(p => p.id === a.from)
     const table = label(tableOf(boss?.seat))

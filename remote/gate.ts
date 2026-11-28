@@ -1,17 +1,21 @@
 // 端點驗證（0.63.56，顧問的分類）：每個請求先分類，再看帶了什麼身分。
-// - 只認 JWT（Cloudflare Access 簽的，手機頁）：/approve、/stuck、/perm
+// - 0.64.1（使用者 11/26 決定、顧問改版裁示）：/approve、/stuck、/perm 也開放本機金鑰，但金鑰的請求一定要從 127.0.0.1／::1 連進來，每次都記
+//   （原本只認 JWT。已知事項：任何能跑 Bash 的對話都能帶金鑰替自己核准，使用者已知並接受；防線是「看得見、查得到」）
 // - JWT 或本機金鑰（~/.claude/pixel-office/local-key，0600，標頭 X-PO-Key）：其他會寫的端點、會讀到對話與名單的 GET
 // - 不用驗證：頁面本身、程式與樣式、素材圖、icon、manifest
 // PO_DEV=1 只在測試埠 8781／8782 生效：沒帶驗證的本機請求可以讀「JWT 或金鑰」那一類（寫入照樣要金鑰；示意請求另外放行）。
 // tailscale（remote.json "tailscale": true）：沒帶驗證的請求只能讀（GET 資料端點），寫一律 403
-// 本機瀏覽器（0.64.1）：帶本機金鑰要一條一次性登入連結（/login-link），瀏覽器開 /login?t= 換成 cookie po_b；權限同本機金鑰，只在本機網址算數
+// 本機瀏覽器（0.64.1）：帶本機金鑰要一條一次性登入連結（/login-link），瀏覽器開 /login?t= 換成 cookie po_b；只在本機網址＋本機連線算數，
+//   權限同本機金鑰，但 KEY_LOOPBACK_ONLY 那幾個（按允許、選項、換權限、自動允許、換模型、投入程度）不給（0.66.0 合併，顧問審）
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 
 export type GateClass = 'open' | 'jwt' | 'either'
-export const JWT_ONLY = new Set(['/approve', '/stuck', '/perm'])
+export const JWT_ONLY = new Set<string>() // 0.64.1 起沒有只認 JWT 的端點；/approve、/stuck、/perm 改成「JWT 或本機金鑰＋只收本機連線」
+/** 用本機金鑰時只收本機連線（requestIP 是 127.0.0.1／::1）的端點（0.64.1） */
+export const KEY_LOOPBACK_ONLY = new Set(['/approve', '/stuck', '/perm', '/auto-allow', '/model', '/effort', '/login-link']) // /login-link：0.66.0 合併時加
 /** 高風險：每次都記一筆（不論身分）；0.63.60 起寫入本來就一律記，這張表另外標 risk:'high' */
-export const HIGH_RISK = new Set(['/perm', '/stuck', '/hire', '/summon', '/helper'])
+export const HIGH_RISK = new Set(['/perm', '/stuck', '/hire', '/summon', '/helper', '/approve', '/auto-allow', '/model', '/effort', '/login-link']) // 0.66.0：本機線與公開版取聯集，加換模型、投入程度、發瀏覽器登入連結（顧問）
 /** 高風險的動作（0.63.60，顧問裁示）：同一個端點只有某幾個 op 算，例如 /tables 的刪桌、改桌 */
 export const HIGH_RISK_OPS: Record<string, Set<string>> = { '/tables': new Set(['delete', 'edit']) }
 export function highRisk(method: string, path: string, op?: unknown): boolean {
@@ -63,12 +67,14 @@ export function gateClass(method: string, path: string): GateClass {
 }
 
 export type Who = { jwt: boolean; key: boolean; browser?: boolean; email?: string }
-export type GateOpts = { dev: boolean; tailscale: boolean }
+export type GateOpts = { dev: boolean; tailscale: boolean; loopback?: boolean } // loopback：這個請求是不是從 127.0.0.1／::1 連進來（沒給＝是）
 export type GateResult = { ok: true; via: 'jwt' | 'key' | 'browser' | 'dev' | 'tailscale' | 'open' } | { ok: false; status: 401 | 403; text: string }
 
 const NEED_JWT = '這個動作只能在經 Cloudflare 登入的手機頁按'
 const NEED_ANY = '還沒登入：這台電腦的瀏覽器請跑 python <pixel-office>/scripts/open_office.py 開（會自動登入）；手機用 Cloudflare 網址開；本機程式帶標頭 X-PO-Key（金鑰在 ~/.claude/pixel-office/local-key）'
 const TS_READ_ONLY = 'Tailscale 連進來只能看，不能改'
+const BROWSER_NO = '瀏覽器登入不能按允許、選項、換權限、自動允許、換模型和投入程度：請在手機頁或電腦面板按'
+const NOT_LOOPBACK = '用本機金鑰按允許、選項、換權限、換模型和投入程度，只收本機（127.0.0.1）連線'
 
 /** 放不放行；寫入算 POST（或 GET、HEAD 以外的方法） */
 export function gate(method: string, path: string, who: Who, o: GateOpts): GateResult {
@@ -76,8 +82,12 @@ export function gate(method: string, path: string, who: Who, o: GateOpts): GateR
   if (cls === 'open') return { ok: true, via: 'open' }
   if (who.jwt) return { ok: true, via: 'jwt' }
   if (cls === 'jwt') return { ok: false, status: 403, text: NEED_JWT }
-  if (who.key) return { ok: true, via: 'key' }
-  if (who.browser) return { ok: true, via: 'browser' }
+  if (who.key) {
+    if (KEY_LOOPBACK_ONLY.has(path) && o.loopback === false) return { ok: false, status: 403, text: NOT_LOOPBACK }
+    return { ok: true, via: 'key' }
+  }
+  // 本機瀏覽器（0.64.1；0.66.0 合併時收緊）：server.ts 只在本機網址＋本機連線時才給 browser；按允許、選項、換權限、自動允許、換模型和投入程度一律不給
+  if (who.browser) return KEY_LOOPBACK_ONLY.has(path) ? { ok: false, status: 403, text: BROWSER_NO } : { ok: true, via: 'browser' }
   const read = method === 'GET' || method === 'HEAD'
   // PO_DEV（測試埠）只放行讀；寫入照樣要金鑰（主管 11-26 裁示，安全審 F-1：測試埠開在真資料上時，本機程式改不了東西）。示意 POST 由 server.ts 另外放行
   if (o.dev && read) return { ok: true, via: 'dev' }
@@ -137,10 +147,15 @@ export function hostOk(host: string | null, port: number, publicHosts: string[],
  * 憑證都是 32 bytes 亂數 hex；比對用定長比對
  */
 export const LOGIN_LINK_MS = 60e3
+/** 瀏覽器登入的有效時間（0.66.0，顧問）：12 小時，最多同時 20 個（超過丟最舊的）；伺服器重開全部作廢 */
+export const BROWSER_SESSION_MS = 12 * 3600e3
+export const BROWSER_SESSION_MAX = 20
 export const BROWSER_COOKIE = 'po_b'
+/** cookie 名帶埠（0.66.0，顧問）：瀏覽器的 cookie 不分埠，8767 和測試埠 8781／8782 同名會互蓋 */
+export const browserCookie = (port: number) => `${BROWSER_COOKIE}_${port}`
 export class BrowserLogin {
   links = new Map<string, number>()
-  sessions = new Set<string>()
+  sessions = new Map<string, number>() // token → 到期時間
   static token = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')
   link(now = Date.now()): string {
     for (const [t, exp] of this.links) if (exp <= now) this.links.delete(t)
@@ -155,16 +170,18 @@ export class BrowserLogin {
       if (!timingSafeEqual(Buffer.from(given), Buffer.from(t))) continue
       this.links.delete(t)
       if (exp <= now) return undefined
+      for (const [x, e] of this.sessions) if (e <= now) this.sessions.delete(x)
+      while (this.sessions.size >= BROWSER_SESSION_MAX) this.sessions.delete(this.sessions.keys().next().value!)
       const s = BrowserLogin.token()
-      this.sessions.add(s)
+      this.sessions.set(s, now + BROWSER_SESSION_MS)
       return s
     }
     return undefined
   }
-  valid(cookieHeader: string | null): boolean {
-    const v = cookieValue(cookieHeader, BROWSER_COOKIE)
+  valid(cookieHeader: string | null, name = BROWSER_COOKIE, now = Date.now()): boolean {
+    const v = cookieValue(cookieHeader, name)
     if (!v || !KEY_RE.test(v)) return false
-    for (const s of this.sessions) if (timingSafeEqual(Buffer.from(v), Buffer.from(s))) return true
+    for (const [s, exp] of this.sessions) if (timingSafeEqual(Buffer.from(v), Buffer.from(s))) return exp > now
     return false
   }
 }

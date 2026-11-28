@@ -41,9 +41,8 @@ def main():
         if len(g["cols"]) >= 2:
             c = g["cols"]
             return STD / ((c[-1]["cx"] - c[0]["cx"]) / (len(c) - 1))
-        # 只有一欄（2 人桌）：筆電背蓋跟 4 人桌一樣寬
-        lw = lambda c: c["lid"][2] - c["lid"][0]
-        return lw(G["ctable4"]["cols"][0]) * table_u("ctable4") / lw(g["cols"][0])
+        # 0.65.19：協作桌只有 4、8 人（都是多欄），不再有只有一欄的 2 人桌
+        raise ValueError(f"{name}：只有一欄的桌圖不支援（協作桌只有 4、8 人）")
 
     SIT_H = 25.5
     want = {}  # 名字 → 場景裡的寬（格）；高照原圖比例
@@ -53,6 +52,21 @@ def main():
     # 舊規格（158×302 那批）：照坐高 SIT_H 縮，打字用 sit_1、sit_2
     is_new = lambda n: n in M and M[n]["w"] * 512 == M[n]["h"] * 448
     for sp in ["claude", "chatgpt", "gemini", "deepseek"]:
+        # 工作圖（0.65.10）：坐定以後的人物層、遠側桌面層、Gemini 投影。面板只播 sit 和打字 0、2 兩格（字元上限）
+        if is_new(f"work_{sp}_down_sit"):
+            for f in ["down_sit", "up_sit", "down_0", "down_2", "down_sit_desk", "down_0_desk", "down_2_desk",
+                      "down_sit_holo", "down_0_holo", "down_2_holo", "up_sit_holo"]:
+                n = f"work_{sp}_{f}"
+                if n not in M:
+                    continue
+                ppu = 12.8 * M[n]["w"] / 448
+                with Image.open(SRC / f"{n}.png") as im:
+                    box = im.convert("RGBA").getbbox()
+                if not box:
+                    continue
+                crop[n] = (box, ppu)
+                want[n] = (box[2] - box[0]) / ppu
+            continue
         if is_new(f"full_{sp}_down_sit_0"):
             # 面板字元上限（SVG_MAX 131072）放不下四格×正背：只放正面打字 0、2 兩格（背面打字在面板上被椅背擋住）
             for f in ["down_sit_0", "up_sit_0", "down_type_0", "down_type_2"]:
@@ -75,10 +89,10 @@ def main():
         geom[name] = {"u": u, "w": G[name]["w"] * u, "h": G[name]["h"] * u, "desk_top": G[name].get("desk_top"), "cols": G[name]["cols"]}
         want[name] = G[name]["w"] * u
         want[name + "_over"] = G[name]["w"] * u
-    u4 = table_u("ctable4")
+    # 椅子在素材表裡的大小照「舊 4 人桌」的比例（顧問「桌子只有 4 和 8」裁示條件 3）：0.65.19 換了新 ctable4（欄距 186 px），
+    # 照新圖算會讓三張椅子放大 88%；固定成舊 ctable4（900×610、欄距 350 px）的值，素材表裡的椅子跟 0.65.18 一樣
+    u4 = STD / 350
     want["chair_back"] = 208 * u4
-    if "far_chair" not in M:  # 有遠側獨立椅子就用不到舊主管椅
-        want["boss_chair"] = 352 * u4
     # 遠側獨立椅子（2026-11-24）：352×352 畫布照 4 人桌原圖比例；ink＝圖最左邊不透明那一欄（主管進出、泡泡避開用）
     ink = {}
     for n in ["far_chair", "boss_chair_front"]:
@@ -150,6 +164,8 @@ def main():
         f"export const V2_ANCHOR: Record<string, [number, number]> = {json.dumps(anchor, ensure_ascii=False)}",
         "/** 遠側椅子圖最左邊不透明的位置（352 畫布 px） */",
         f"export const V2_INK_LEFT: Record<string, number> = {json.dumps({k: round(v, 2) for k, v in ink.items()})}",
+        f"export const V2_WORK_LIGHTS: Record<string, Record<string, [number, number]>> = {json.dumps(M.get('work_lights', {}), ensure_ascii=False)}",
+        f"export const V2_HOLO_ALPHA: number | undefined = {json.dumps(M.get('work_holo_alpha')) if M.get('work_holo_alpha') is not None else 'undefined'}",
         f"export const V2_TABLES: Record<string, {{ u: number; w: number; h: number; desk_top?: number; cols: {{ lid: number[]; cx: number; scr?: number[]; chair_top?: number; chair_bottom?: number }}[] }}> = {json.dumps(geom, ensure_ascii=False)}",
         "",
     ]

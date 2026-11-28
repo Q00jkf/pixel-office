@@ -16,7 +16,7 @@
 |---|---|
 | Claude Code | 裝 pixel-office 外掛 0.30.0 以上 |
 | Antigravity CLI | 能在終端機打 `agy`，而且登入過 |
-| Python 3 | 終端機打 `python` 叫得到（agy 外掛直接呼叫 `python`） |
+| Python 3 | Windows：終端機打 `python` 叫得到。Mac：系統的 `python3`（0.65.0 起 install 會把外掛裡的 `python` 換成跑 install 的那個 python3 的完整路徑，不用另外設定；不能用虛擬環境裡的 python；Windows 上 python 的路徑不能有空白，有的話 install 會拒絕） |
 
 ## 安裝（一次）
 
@@ -42,6 +42,36 @@ python "$HOME\.claude\plugins\cache\pixel-office\pixel-office\<版本>\agy\agy_o
 
 > 🔁 外掛升版後，關掉所有 agy 視窗、重跑一次 `install`（agy 安裝時是整份複製，開著的 agy 會佔住舊檔換不掉）。
 > 為什麼要自己跑：這一步改的是 agy 的設定，Claude Code 的 auto 模式會擋下「在外掛外面留常駐設定」的動作，所以由你本人跑。
+
+### Mac（0.65.0 起）
+
+Mac 上的 agy 跟著 **Gemini.app** 裝好（`/Applications/Gemini.app/Contents/Helpers/agy`），不用另外裝。照下面一行一行打（「終端機」app 裡）：
+
+1. 先**結束 Gemini.app**（在 Gemini.app 按 ⌘Q），也關掉所有 agy 視窗。開著的話 agy 會佔住外掛資料夾，裝不上。
+2. 第一次用 agy CLI 要先登入一次（已經登入過就跳過）：
+
+   ```bash
+   /Applications/Gemini.app/Contents/Helpers/agy
+   ```
+
+   照畫面選 Google 登入；登入好打 `/exit` 離開。
+3. 裝辦公室的 agy 外掛（`0.65.0` 換成你裝的版本）：
+
+   ```bash
+   python3 ~/.claude/plugins/cache/pixel-office/pixel-office/0.65.0/agy/agy_office.py install
+   ```
+
+   成功會印三行：用了哪個 python（`Python for hooks/MCP: …`）、外掛複製到哪（`Plugin copied to: ~/.claude/pixel-office/agy/plugin`）、`agy plugin install: OK`。
+   印「virtual environment」就是用到虛擬環境的 python：改打 `/usr/bin/python3 ~/.claude/plugins/…/agy_office.py install`。
+4. 重新打開 Gemini.app。
+
+> 🔁 **每次升級辦公室後都要重跑第 1、3 步**：外掛是複製一份裝進 agy（`~/.gemini/config/plugins/pixel-office`），不會跟著辦公室更新。沒重跑時，狀態卡上會寫「agy 外掛是舊版」。
+> 🔁 **升級或移除 Python 以後也要重跑第 3 步**（0.65.1）：install 把跑它的那個 python3 的完整路徑寫進外掛（例：`/Library/Frameworks/Python.framework/Versions/3.15/bin/python3`），Python 升級或移除後那個路徑就不在了，agy 的 hook 會全部靜靜失效、辦公室看不到 agy。伺服器發現這種情況時，手機頂端和 agy 的狀態卡會寫「agy 外掛用的 Python 不見了：請重跑 install」。
+> `~/.claude/pixel-office/agy/plugin` 是安裝用的那份，agy 自己另有一份，刪了不影響使用（下次 install 會重建；刪了以後伺服器就看不出 Python 不見了，要等重跑 install）。
+
+**Gemini.app 裡的對話**也會進辦公室：名牌是 `gemini` 加對話編號前 4 碼（例如 `gemini7f3a`），後面標「・App」。它在 App 裡，辦公室不能打斷或解雇；傳話它下一輪才看得到。
+
+**agy 叫辦公室工具時可能會先問你**（「Allow calling this tool?」）：選 1 是只允許這次，選 3 是以後都允許這個工具。從辦公室招聘的 agy 不會問（招聘時只對那段對話放行辦公室自己的四個工具）。
 
 **3. 確認**：開一個 agy 視窗問它任何一句話，再到 Claude Code 打 `/office who`——名單上會多一個人，標著「Antigravity」。預設名牌是工作資料夾名的英數字部分（在 `C:\Users\amy` 開的就是 `amy`；同資料夾開第二個會自動接對話 id 前 4 碼）。
 
@@ -77,10 +107,10 @@ python "$HOME\.claude\plugins\cache\pixel-office\pixel-office\<版本>\agy\agy_o
 
 ### Claude 那邊寄信用的指令
 
-Claude 會自己照名單上的說明跑，你不用記。要手動寄（PowerShell）：
+Claude 用外掛的 `office_send` 工具寄（0.64.3 起；名單上寫的就是它），你不用記。沒有這個工具的舊版、或你要自己手動寄（PowerShell）：
 
 ```powershell
-python "$HOME\.claude\pixel-office\agy\agy_office.py" send <收件者> "<訊息>" --from <自己的名稱>
+python "$HOME\.claude\pixel-office\agy\agy_office.py" send --from <自己的名稱> <收件者> "<訊息>"
 ```
 
 ## 會發生什麼、不會發生什麼
@@ -116,5 +146,6 @@ python "$HOME\.claude\pixel-office\agy\agy_office.py" uninstall
 | agy 說沒有 office 工具 | 工具是「延遲載入」的，agy 要透過 `call_mcp_tool` 呼叫（server 名 `pixel-office_office`）；叫它看自己 system prompt 的 MCP 區段 |
 | agy 寄信被拒 | 你用了 `agy -p`（沒人能按允許）→ 改用互動視窗 |
 | 外掛升版後行為沒變 | 關掉所有 agy、重跑 `install` |
+| 升級或移除 Python 以後看不到 agy；手機寫「agy 外掛用的 Python 不見了」 | 關掉所有 agy、用現在的 `python3` 重跑 `install` |
 
 設計與實測紀錄：`docs/designs/agy.md`。

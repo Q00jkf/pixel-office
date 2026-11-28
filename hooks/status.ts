@@ -40,6 +40,9 @@ export function parseStatus(s: any, now: number): Coworker | undefined {
     newTokens: typeof s.newTokens === 'number' && s.newTokens > 0 ? s.newTokens : undefined,
     compacts: typeof s.compacts === 'number' && s.compacts > 0 ? s.compacts : undefined,
     kind: s.kind === 'agy' || s.kind === 'codex' ? s.kind : undefined,
+    // agy（0.65.0）：app＝Gemini App 裡的對話、cli＝終端機；agyVer＝它載入的 agy 外掛版號（跟 repo 不同就提醒重跑 install）
+    surface: s.kind === 'agy' && (s.surface === 'app' || s.surface === 'cli') ? s.surface : undefined,
+    agyVer: s.kind === 'agy' && typeof s.pluginVersion === 'string' ? s.pluginVersion.slice(0, 20) : undefined,
     ver: typeof s.ver === 'string' ? s.ver.slice(0, 20) : undefined, // 外掛載入的版號（0.63.25：名冊看得到誰還沒換新版）
   }
 }

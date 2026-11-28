@@ -65,8 +65,8 @@ test('A-1 on the real handler: a local request with forged cf-ray + owner email 
   const r = await handle(req)
   expect(r.status === 403).toBe(true)
   const plain = await handle(new Request('http://127.0.0.1:8767/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'x', key: 'allow', nonce: 'n' }) }))
-  expect(plain.status).toBe(403)
-  expect((await plain.json()).text).toContain('只能在經 Cloudflare 登入的手機頁按') // 0.63.56：端點驗證先擋（只認 JWT）
+  expect(plain.status).toBe(401) // 0.64.1 起 /approve 收 JWT 或本機金鑰：兩樣都沒有＝401，偽造的 cf 標頭不算身分
+  expect((await plain.json()).text).toContain('本機程式帶標頭 X-PO-Key') // 0.66.0：說明改用公開版 0.64.1 的（加了瀏覽器登入）
 })
 
 test('A-2 on the real handler: reading state.json with forged headers does not make the phone count as watching', async () => {

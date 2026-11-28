@@ -60,7 +60,7 @@ header { flex-wrap: wrap; gap: 4px 8px; }
 #hrroom .hr-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
 #hrroom .hr-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 8px 12px 8px 8px; border: 1.5px solid #e3d0b2; border-radius: 14px; background: #fffaf2; color: #3b2412; cursor: pointer; font: inherit; }
 #hrroom .hr-row:active { background: #f6e8d2; }
-#hrroom .hr-av { flex: none; width: 56px; height: 56px; border-radius: 12px; background-color: #f3e4c6; background-repeat: no-repeat; background-size: 150% auto; background-position: 50% 4%; image-rendering: auto; }
+#hrroom .hr-av { flex: none; width: 56px; height: 56px; border-radius: 12px; background-color: #f3e4c6; background-repeat: no-repeat; background-size: cover; background-position: 50% 50%; image-rendering: auto; } /* 0.65.4：頭像 face_<角色> 已裁好臉，整張鋪滿 */
 #hrroom .hr-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 #hrroom .hr-txt b { font: 700 17px/1.3 system-ui, "Noto Sans TC", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #hrroom .hr-txt small { font: 500 13px/1.4 system-ui, "Noto Sans TC", sans-serif; color: #8a6a4a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -199,6 +199,7 @@ html body #reply { margin-top: 10px; padding-top: 6px; border-top-width: 6px; }
 html body #card #reply .head { color: var(--m-ink); font-size: 14px; font-weight: 400; }
 html body #card #reply .md { background: none; padding: 0; margin-top: 4px; font-size: 13px; max-height: none; }
 html body #card #sent { color: var(--m-teal); font-size: 12px; }
+html body #card #sent.err { color: var(--m-red); } /* 沒送出的原因留到下一次送出（「照片已送出」裁示） */
 html body #say { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
 html body #say textarea, html body #chsay textarea { flex: 1; margin: 0; min-height: 36px; resize: none; }
 html body #say button, html body #chsay button { flex: none; padding: 0 12px; }
@@ -247,7 +248,7 @@ html body #hrroom .hr-total { display: none; }
 html body #hrroom .hr-row { padding: 4px 30px 4px 6px; border: 6px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 6px; border-radius: 0; background: none; position: relative; }
 html body #hrroom .hr-row:active { filter: brightness(.96); }
 html body #hrroom .hr-go { display: none; }
-html body #hrroom .hr-av { width: 30px; height: 30px; margin: 0 6px 0 4px; border-radius: 50%; background-size: 160% auto; background-position: 50% 8%; box-shadow: 0 0 0 2px #6e4326; }
+html body #hrroom .hr-av { width: 30px; height: 30px; margin: 0 6px 0 4px; border-radius: 50%; background-size: cover; background-position: 50% 50%; box-shadow: 0 0 0 2px #6e4326; }
 html body #hrroom .hr-txt b { font-weight: 400; font-size: 15px; }
 html body #hrroom .hr-txt small { color: var(--m-teal); font-size: 12px; }
 html body #hrroom #hrwait .hr-txt small, html body #hrroom .hr-chip { color: var(--m-orange); background: none; padding: 0; font-weight: 400; }
@@ -309,6 +310,29 @@ html body .ico.pencil { background-image: url(/v2/assets/ui_icon_pencil.png); }
 /* 區塊小標＋上方細線（F1、F4） */
 html body #menu h3.sec.line, html body #card #c2 h3.sec.line { display: flex; align-items: center; margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid #d8c3a2; }
 html body #menu h3.sec.line small, html body #card #c2 h3.sec.line small { margin-left: 4px; color: var(--m-sub); font-size: 13px; }
+/* 設定一頁（重畫清單第 4 項）：四段大標（智力與模式、對話、人事、危險），段裡的小標用 h4；第一段不加上框線；危險段標題紅字 */
+html body #card #c2 h3.setsec { font-size: 16px; }
+html body #card #c2 h3.setsec[data-sec="0"] { margin-top: 0; margin-bottom: 4px; padding-top: 0; border-top: 0; }
+html body #card #c2 h3.setsec[data-sec="3"] { color: var(--m-red, #b13e53); }
+html body #card #c2 h4.sub { margin: 10px 0 6px; color: var(--m-sub); font-size: 13px; font-weight: 600; }
+html body #card #c2 h4.sub small { margin-left: 4px; font-weight: 400; }
+/* 智力與模式三欄（使用者 11/27 手繪＋回饋）：模型欄最寬、投入最窄；三欄上下緣對齊（格數不同就平均拉高每格） */
+html body #card #c2 .cfg3 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.78fr) minmax(0, 1.05fr); column-gap: 6px; row-gap: 0; align-items: stretch; }
+html body #card #c2 .c3col { display: flex; flex-direction: column; gap: 3px; min-width: 0; } /* 使用者 11/27「三欄可以再扁」：間距縮小 */
+html body #card #c2 .c3col h4.sub { flex: none; margin: 0; line-height: 1.3; text-align: center; white-space: nowrap; }
+html body #card #c2 .c3col h4.sub small { display: block; margin: 0; font-size: 10px; white-space: normal; }
+html body #card #c2 .c3cell { position: relative; flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 36px; margin: 0; padding: 0 6px; border: 5px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 5px; background: none; color: var(--m-ink); font-size: 14px; line-height: 1.2; text-align: center; cursor: pointer; }
+html body #card #c2 .c3cell b { font-weight: 600; overflow-wrap: anywhere; }
+html body #card #c2 .c3cell.on { border-image-source: url(/v2/assets/ui_chip_on.png); }
+html body #card #c2 .c3cell.on::after { content: '✓'; position: absolute; right: 1px; bottom: -2px; color: #3f7a6e; font-size: 12px; line-height: 1; }
+html body #card #c2 .c3cell[aria-disabled="true"] { opacity: .45; cursor: default; }
+html body #card #c2 .c3cell.pending { outline: 2px dashed var(--m-orange); outline-offset: -2px; opacity: 1; }
+html body #card #c2 small.c3busy { display: block; margin-top: 4px; color: var(--m-orange); font-size: 12px; }
+html body #card #c2 .c3warn { position: absolute; top: -3px; right: 1px; color: #c0392b; font-size: 12px; font-style: normal; line-height: 1; }
+/* 模型格固定兩欄：左名字、右程度標籤；分隔線與標籤每格同一個位置（標籤欄固定 3.4em） */
+html body #card #c2 .c3cell.tiered { display: grid; grid-template-columns: minmax(0, 1fr) 3.4em; column-gap: 0; align-items: center; padding: 0 4px 0 7px; text-align: left; }
+html body #card #c2 .c3cell.tiered b { font-size: 13px; padding-right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html body #card #c2 .c3cell.tiered .c3tier { align-self: stretch; display: flex; align-items: center; padding-left: 5px; border-left: 1px solid #d8c3a2; color: var(--m-sub); font-size: 12px; white-space: nowrap; }
 /* 清單列加圖示（回覆等你的人、聊天室） */
 html body #menu .mrow.ic, html body #card #c2 .mrow.ic { padding-left: 8px; }
 html body #menu .mrow.ic b, html body #card #c2 .mrow.ic b { display: inline; }
@@ -322,7 +346,7 @@ html body .mcard.amber { border-image-source: url(/v2/assets/ui_card_amber.png);
 html body #menu .prow { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 2px 8px 2px 4px; border: 6px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 6px; position: relative; }
 html body #menu .prow:not(.boss)::after { content: ''; position: absolute; right: 2px; top: 50%; width: 14px; height: 14px; margin-top: -7px; background: url(/v2/assets/ui_icon_chevron.png) center / 100% 100% no-repeat; }
 html body #menu .pbtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; font: inherit; color: var(--m-ink); text-align: left; cursor: pointer; }
-html body .pav { flex: none; width: 33px; height: 33px; border-radius: 50%; background: #f3e4c6 50% 8% / 160% auto no-repeat; box-shadow: 0 0 0 2px #6e4326; }
+html body .pav { flex: none; width: 33px; height: 33px; border-radius: 50%; background: #f3e4c6 50% 50% / cover no-repeat; box-shadow: 0 0 0 2px #6e4326; }
 html body .pt { min-width: 0; display: flex; flex-direction: column; }
 html body .pt b { font-weight: 400; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html body .pt small { color: var(--m-sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -409,11 +433,7 @@ html body #menu .v2tdone summary { color: var(--m-sub); font-size: 13px; margin:
 /* 招聘身分三個（員工／主管／行政，0.62.10） */
 html body #menu .v2hrole { grid-template-columns: repeat(3, 1fr); }
 
-/* 整桌開會（第 9 項） */
-html body #menu .v2mrow { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 14px; color: var(--m-ink); }
-html body #menu .v2mrow input { width: auto; min-height: 0; margin: 0; }
 html body #menu .mrow[disabled], html body #card #c2 .mrow[disabled] { opacity: .5; }
-html body #menu .v2meetlog summary { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; }
 
 /* ==========================================================================
    選單美術第三批（2026-11-23，照 Codex art-inbox/menus-ref3）
@@ -428,14 +448,14 @@ html body .ico.minutes { background-image: url(/v2/assets/ui_icon_minutes.png); 
 /* 紅點數字（待你決定）、進行中小藥丸 */
 html body #menu .v2dot { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; margin-left: 10px; padding: 0 6px; border: 5px solid transparent; border-image: url(/v2/assets/ui_badge_stuck.png) 12 fill / 5px; background: none; border-radius: 0; color: var(--m-red); font-size: 12px; font-weight: 400; box-sizing: border-box; }
 html body #menu .v2pill { display: inline-flex; align-items: center; margin-left: 10px; padding: 0 8px; border: 5px solid transparent; border-image: url(/v2/assets/ui_badge_doing.png) 12 fill / 5px; color: var(--m-navy); font-size: 12px; }
-/* 清單列：淡琥珀（開會中）、變灰（沒主管不能開會）、展開列 */
+/* 清單列：淡琥珀、變灰（不能按）、展開列 */
 html body #menu .mrow.amber, html body #card #c2 .mrow.amber { border-image-source: url(/v2/assets/ui_card_amber.png); }
 html body #menu .mrow:disabled, html body #card #c2 .mrow:disabled { opacity: .6; cursor: default; }
 html body #menu .mrow small, html body #card #c2 .mrow small { display: block; }
 html body #menu details > summary.mrow { list-style: none; }
 html body #menu details > summary.mrow::-webkit-details-marker { display: none; }
 html body #menu details[open] > summary.mrow::after { transform: rotate(90deg); }
-html body #menu details.v2meetlog, html body #menu details.v2tdone { margin: 0; padding: 0; border: 0; background: none; }
+html body #menu details.v2tdone { margin: 0; padding: 0; border: 0; background: none; }
 /* H1 共用筆記 */
 html body #menu .mcard.warn > div > b, html body #card #c2 .mcard.warn > div > b { font-size: 14px; }
 html body #menu .v2nask .v2nrow { padding: 2px 0 6px; font-size: 13px; }
@@ -459,22 +479,6 @@ html body #menu .v2prog .v2ph b { font-size: 15px; }
 html body #menu .v2npre { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--m-sub); margin: 2px 0 6px; }
 html body #menu .mcard > b + .v2npre, html body #menu .mcard b { color: var(--m-ink); }
 html body #menu .v2path { margin: 0 0 8px; padding: 2px 8px; border: 6px solid transparent; border-image: url(/v2/assets/ui_input.png) 12 fill / 6px; color: var(--m-sub); font-size: 13px; word-break: break-all; }
-/* H3 開會設定：參與者列（頭像、名字、主持人標籤、切角勾選框）、確認卡 */
-html body #menu .v2mrow { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; padding: 4px 8px 4px 4px; border: 6px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 6px; color: var(--m-ink); font-size: 15px; cursor: pointer; }
-html body #menu .v2mrow .v2mname { flex: 1; min-width: 0; }
-html body #menu .v2mrow .v2mhost { padding: 0 12px; border: 5px solid transparent; border-image: url(/v2/assets/ui_badge_doing.png) 12 fill / 5px; color: var(--m-navy); font-size: 12px; }
-html body #menu .v2mrow input[type=checkbox] { -webkit-appearance: none; appearance: none; flex: none; width: 28px; height: 28px; margin: 0; border: 5px solid transparent; border-image: url(/v2/assets/ui_chip.png) 12 fill / 5px; background: none; position: relative; cursor: pointer; }
-html body #menu .v2mrow input[type=checkbox]:checked { border-image-source: url(/v2/assets/ui_chip_on.png); }
-html body #menu .v2mrow input[type=checkbox]:checked::after { content: ''; position: absolute; left: 4px; top: -1px; width: 6px; height: 11px; border: solid #3f7a6e; border-width: 0 3px 3px 0; transform: rotate(40deg); }
-html body #menu .v2mrow input[type=checkbox]:disabled { cursor: default; }
-html body #menu .v2msure { display: flex; gap: 4px; margin-top: 10px; }
-html body #menu .v2msure b { display: block; color: #a0551f; font-size: 15px; }
-html body #menu .v2msure span { display: block; font-size: 13px; }
-html body #menu #v2msure .mline .mbtn.go { flex: 2.4; width: auto; } html body #menu #v2msure .mline .mbtn:not(.go) { flex: 1; width: auto; }
-/* H4 結論頁 */
-html body #menu .v2mres .md { margin-top: 8px; font-size: 13px; }
-html body #menu .v2mres .md h1, html body #menu .v2mres .md h2, html body #menu .v2mres .md h3 { font-size: 14px; margin: 10px 0 4px; }
-html body #menu .v2mres .md ul { padding-left: 1.2em; list-style: square; color: var(--m-sub); }
 /* H6 招聘：三格身分、行政說明 */
 html body #menu .v2hrole { grid-template-columns: repeat(3, 1fr); }
 html body #menu .v2hnote.admin { display: flex; align-items: flex-start; color: var(--m-sub); }
@@ -485,9 +489,7 @@ html body #v2ov .tapp.up { transform: translate(-50%, -110%); } /* 近側名牌�
 html body #menu .v2seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin: 0 0 6px; }
 html body #menu .v2seg .mbtn { margin: 0; min-height: 29px; border-image-source: url(/v2/assets/ui_chip.png); }
 html body #menu .v2seg .mbtn.on { border-image-source: url(/v2/assets/ui_chip_on.png); }
-/* H5 場景桌牌：第五種（開會中）、建議加行政小標籤、題目也會縮 */
-#v2ov .tplate.meet { border-image-source: url(/v2/assets/ui_tplate_meet.png); background: none; color: #3b2412; }
-#v2ov .tplate .tm { overflow: hidden; text-overflow: ellipsis; min-width: 2em; }
+/* H5 場景桌牌：建議加行政小標籤（開會中那種底色隨開會功能拿掉） */
 #v2ov .tsugbtn { display: flex; align-items: center; padding: 0 3px; border: 4px solid transparent; border-image: url(/v2/assets/ui_badge_wait.png) 12 fill / 4px; background: none; color: #3b2412; font: 600 inherit; font-size: inherit; line-height: 1.35; cursor: pointer; }
 #v2ov .tsugbtn .ico { width: 1.15em; height: 1.15em; margin-right: 0.3em; vertical-align: 0; }
 #v2ov .tplate .tsug { display: inline-flex; align-items: center; white-space: nowrap; text-decoration: none; }
@@ -591,7 +593,7 @@ html body #card #hr .hoask span { display: block; color: var(--m-sub); font-size
 html body #v2ov .tapp { position: absolute; z-index: 1; transform: translate(-50%, 115%); padding: 0 4px; border-radius: 3px; background: #29366fd9; color: #fff; font-size: .8em; line-height: 1.35; white-space: nowrap; pointer-events: none; }
 html body #v2ov .tag.ghost { opacity: .7; border-style: dashed; }
 /* 0.63.48 乙案：在 App 裡關掉的 Codex（沒有座位的）：畫面最下面一條灰卡，不佔座位；選單、卡片（z-index 3）蓋在它上面 */
-html body #v2away { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 1; display: flex; gap: 6px; overflow-x: auto; pointer-events: none; scrollbar-width: none; }
+html body #v2away { position: fixed; left: 8px; right: 8px; bottom: calc(56px + env(safe-area-inset-bottom)); /* 0.66.0：讓出公開版的底部分頁列（#v2tabs，約 50px） */ z-index: 1; display: flex; gap: 6px; overflow-x: auto; pointer-events: none; scrollbar-width: none; }
 html body #v2away .awcard { pointer-events: auto; flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; min-height: 44px; max-width: 70vw; padding: 3px 10px; border: 1.5px dashed #8a8f99; border-radius: 6px; background: #e9ebeee6; color: #4a4f59; font: 12px/1.3 system-ui, "Noto Sans TC", sans-serif; text-align: left; opacity: .92; box-shadow: 0 1px 4px #0002; cursor: pointer; }
 html body #v2away .awcard b { font-size: 13px; color: #3a3f48; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html body #v2away .awcard small { white-space: nowrap; color: #6b707a; }

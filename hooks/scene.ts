@@ -1,4 +1,5 @@
 import type { Coworker, ErrandKind, OfficeMode, Pet } from '../types'
+import { species } from './officeV2'
 
 // 俯視平面圖：上排會議室＋主管室，下方員工區（四人一組、隔板），底部走廊
 const MIN_W = 48
@@ -63,6 +64,14 @@ const TEAM_RUGS = [
 const BOOKS = [0xef5350, 0x42a5f5, 0x66bb6a, 0xffca28, 0xab47bc, 0x26c6da, 0x8d6e63]
 const SHIRTS = [0xd97757, 0x5c6bc0, 0x26a69a, 0xec407a, 0x7e57c2, 0x66bb6a, 0x8d6e63, 0x29b6f6]
 const HAIR = [0x3e2723, 0x212121, 0xf9a825, 0xbf360c, 0x6d4c41]
+// 0.65.4 C：終端機的人照角色（officeV2 的 species，跟手機、簡化畫面同一套）用 MG1 主色，不再照名字雜湊挑；主管靠名牌的 *、agy／Codex 也照角色。
+// 色碼從 remote/v2/assets/full_<角色>_* 抽：頭髮＝背面站姿頭部最多的顏色，上衣＝正面站姿肩膀到胸口的主色
+const LOOK = {
+  claude: { hair: 0xfb7b33, shirt: 0xfce0c2 }, // 橘髮、米白披肩
+  chatgpt: { hair: 0xe7d3e9, shirt: 0xc5a7c4 }, // 淡紫白髮、淡紫白禮服（上衣取暗一階才看得出肩膀）
+  gemini: { hair: 0x8974f0, shirt: 0x513786 }, // 紫髮、深紫上衣
+  deepseek: { hair: 0x4c5195, shirt: 0x2d2c55 }, // 深藍髮、深藍女僕裝
+} as const
 
 export type Label = { row: number; col: number; text: string; fg: number; bg: number }
 type Px = {
@@ -250,35 +259,14 @@ function meetTable(officeX: number) {
   return { cx: (mx0 + mx1) / 2, cy: WALL + TOP_H / 2, a: Math.max(4, (mx1 - mx0) / 2 - 5), b: 3.2 }
 }
 
-/**
- * 參與者名單（ListAgents 名稱、名牌或 ref）→ 判斷某人是否被點名。大小寫與前後空白都不計。
- * 名稱後面帶 `[ref]` 時只認那一個 session —— agent 與名牌都可能重複（2026-10-08 實測：
- * 兩個 session 的 agent 同為 llm-wiki-aegiverse-e4、兩個名牌同為 IT、四個沒登記 agent 的名牌同為 user），
- * 撞名時點名會抓到錯的人。對方還沒登記 ref 就不能用 ref 把它排除掉，否則舊 session 一律進不來。
- */
-export function isAttendee(attendees: string[]): (c: Coworker) => boolean {
-  const want = new Set<string>()
-  const pinned: { name: string; ref: string }[] = []
-  for (const raw of attendees) {
-    const s = raw.trim()
-    const m = s.match(/^(.*?)\s*\[([^\]]*)\]$/)
-    if (m) pinned.push({ name: m[1].trim().toLowerCase(), ref: m[2].trim().toLowerCase() })
-    else if (s.length > 0) want.add(s.toLowerCase())
-  }
-  return c => {
-    const keys = [c.agent, c.name, c.ref].filter(v => v !== undefined).map(v => v.trim().toLowerCase())
-    if (keys.some(k => want.has(k))) return true
-    return pinned.some(p => keys.includes(p.name) && (c.ref === undefined || c.ref.toLowerCase() === p.ref))
-  }
-}
-
 // ---------- 座位分配：先坐回上次的位子，新來的人才依編號挑預設座位 ----------
 
-export type Placement = { kind: 'boss' | 'staff' | 'meet'; slot: number; seat: Seat; stand: Seat; cluster: Seat }
+export type Placement = { kind: 'boss' | 'staff'; slot: number; seat: Seat; stand: Seat; cluster: Seat }
 
 const BUSY = new Set<Coworker['mode']>(['thinking', 'typing', 'reading', 'waiting'])
 
-export function assignSeats(crew: Coworker[], width: number, rows: number, previous?: Map<string, Placement>, meeting = false, attendees?: string[]): Map<string, Placement> {
+/** 開會（走進會議室）拿掉了（使用者 2026-11-27）：會議室只剩擺設，沒有人坐進去 */
+export function assignSeats(crew: Coworker[], width: number, rows: number, previous?: Map<string, Placement>): Map<string, Placement> {
   const L = layout(width, rows)
   const out = new Map<string, Placement>()
   const { order, leads } = seatBosses(crew, L.bossDesks.length, previous)
@@ -307,32 +295,7 @@ export function assignSeats(crew: Coworker[], width: number, rows: number, previ
     const own = zones.findIndex(m => m.id === c.id) // 部門主管坐自己那一區
     return own >= 0 ? own : zones.findIndex(m => matchesLead(c, m))
   }
-  // 開會：有參與者名單（ListAgents 名稱或名牌，不限 team）就照名單，沒有就是主管的 peer。
-  // 閒著才進會議室，忙的做完再進；進去了就待到散會（開會中被叫去回話也不起身）
-  const onList = attendees && attendees.length > 0 ? isAttendee(attendees) : undefined
-  const invited = (c: Coworker) => (onList ? onList(c) : isPeer(c))
-  const inMeeting = new Set<string>()
-  if (meeting) {
-    const busySlots = new Set<number>()
-    const join = (c: Coworker, slot: number) => {
-      busySlots.add(slot)
-      inMeeting.add(c.id)
-      const seat = L.meet[slot]
-      out.set(c.id, { kind: 'meet', slot, seat, stand: seat, cluster: seat })
-    }
-    const peers = crew.filter(c => !isBoss(c) && invited(c))
-    const later: Coworker[] = []
-    for (const c of peers) {
-      const prev = previous?.get(c.id)
-      if (prev?.kind === 'meet' && prev.slot < L.meet.length && !busySlots.has(prev.slot)) join(c, prev.slot)
-      else if (!BUSY.has(c.mode)) later.push(c)
-    }
-    for (const c of later) {
-      const slot = L.meet.findIndex((_, i) => !busySlots.has(i))
-      if (slot >= 0) join(c, slot) // 會議桌坐滿就留在座位
-    }
-  }
-  const staff = crew.filter(c => !isBoss(c) && !inMeeting.has(c.id))
+  const staff = crew.filter(c => !isBoss(c))
   // 欄 → 區號（最右欄 0）；沒有主管時最右欄照舊空著留給 peer，其他人先坐左邊
   const reserved = Math.max(1, zones.length)
   const unitOf = new Map<number, number>()
@@ -380,12 +343,6 @@ export function route(from: Placement, to: Placement, width: number, rows: numbe
   const door = L.officeX + OFFICE_DOOR_X + Math.floor(OFFICE_DOOR_W / 2) // 門洞正中央：人寬 7，身體整個落在門洞裡
   const inside = WALL + TOP_H - 5 // 進房後的橫向走道，不貼地毯金邊
   const exit = (pl: Placement): Seat[] => {
-    if (pl.kind === 'meet') {
-      // 會議室：繞到桌子下方那排人的後面（貼門那條）→ 門洞正中央 → 大走道
-      const md = L.meetDoor + Math.floor(MEET_DOOR_W / 2)
-      const lane = WALL + TOP_H - 3 // ponytail: 房間只有 20 像素高，上排的人會直直穿過桌子走出來
-      return [pl.stand, { x: pl.stand.x, y: lane }, { x: md, y: lane }, { x: md, y: hall }]
-    }
     if (pl.kind === 'boss') return [pl.stand, { x: pl.stand.x, y: inside }, { x: door, y: inside }, { x: door, y: hall }]
     // 上排：椅子後面就是空地，直接往上到大走道
     if (pl.seat.y === pl.cluster.y) return [pl.stand, { x: pl.stand.x, y: hall }]
@@ -671,7 +628,7 @@ function unit(p: Px, x: number, y: number, who: Coworker | null, frame: number) 
 
   if (who) {
     person(p, x + 5, y + 1, who, frame, 1)
-    const tag = `${who.isMe ? '>' : ''}${who.role === 'manager' ? '*' : ''}${who.kind ? `${who.name.slice(0, 7)} ${who.kind === 'codex' ? 'X' : 'G'}` : who.name}`
+    const tag = `${who.isMe ? '>' : ''}${who.role === 'manager' ? '*' : ''}${who.kind === 'codex' || who.kind === 'agy' ? `${who.name.slice(0, 7)} ${who.kind === 'codex' ? 'X' : 'G'}` : who.name}`
     const fg = who.isMe ? C.me : who.role === 'manager' ? C.goldDark : C.text
     p.labels.push({ row: (y + 6) / 2, col: x + 1, text: tag.slice(0, 9), fg, bg: C.desk })
   }
@@ -683,9 +640,7 @@ function unit(p: Px, x: number, y: number, who: Coworker | null, frame: number) 
  */
 function person(p: Px, cx: number, cy: number, who: Coworker, frame: number, dir: 1 | -1) {
   const mode = who.mode
-  const hh = hash(who.id)
-  const shirt = who.role === 'manager' ? C.suit : who.kind ? C.agy : SHIRTS[hh % SHIRTS.length]
-  const hair = HAIR[(hh >> 4) % HAIR.length]
+  const { hair, shirt } = LOOK[species(who)]
   const shake = mode === 'error' ? (frame % 2 ? 1 : -1) : 0
   const sy = dir === 1 ? cy + 1 : cy
   p.rect(cx - 3, sy, 7, 2, shirt)
@@ -754,9 +709,7 @@ function carry(p: Px, at: Step, kind: ErrandKind) {
 }
 
 function walking(p: Px, at: Step, who: Coworker, frame: number) {
-  const hh = hash(who.id)
-  const shirt = who.role === 'manager' ? C.suit : who.kind ? C.agy : SHIRTS[hh % SHIRTS.length]
-  const hair = HAIR[(hh >> 4) % HAIR.length]
+  const { hair, shirt } = LOOK[species(who)]
   const cx = at.x
   const cy = at.y + 1
   const across = at.dx !== 0 // 左右走
@@ -1176,7 +1129,7 @@ function envelope(p: Px, x: number, y: number) {
   p.set(x + 1, y, C.envelopeLine)
 }
 
-export type SceneOptions = { night?: boolean; treatFrame?: number; catOffset?: number; planes?: Plane[]; notices?: Notice[]; raid?: CatRaid; pet?: Pet; meeting?: boolean; attendees?: string[]; queue?: string[] }
+export type SceneOptions = { night?: boolean; treatFrame?: number; catOffset?: number; planes?: Plane[]; notices?: Notice[]; raid?: CatRaid; pet?: Pet; queue?: string[] }
 
 export function drawScene(
   crew: Coworker[],
@@ -1221,7 +1174,7 @@ export function drawScene(
     moving.set(w.id, at)
     if (w.kind && (frame - w.start) * WALK_SPEED < pathLength(w.path) / 2) errandOut.set(w.id, w.kind)
   }
-  const placed = assignSeats(crew, width, rows, seating, opts.meeting, opts.attendees)
+  const placed = assignSeats(crew, width, rows, seating)
   // 放貓：被咬的人坐在位子上才算數；咬的那幾格他會抖、頭上冒紅色驚嘆號（借用 error 的樣子）
   const prey = opts.raid ? placed.get(opts.raid.targetId) : undefined
   const raid = opts.raid && prey?.kind === 'staff' && !moving.has(opts.raid.targetId)
@@ -1244,16 +1197,6 @@ export function drawScene(
   const sitting = new Map<string, Coworker>()
   for (const [id, pl] of placed) if (pl.kind === 'staff' && !moving.has(id)) sitting.set(`${pl.seat.x},${pl.seat.y}`, byId.get(id)!)
   for (const s of L.seats) unit(p, s.x, s.y, sitting.get(`${s.x},${s.y}`) ?? null, frame)
-
-  // 會議室：上排面向下、下排面向上；名牌貼在人的外側（上排在上、下排在下）
-  for (const [id, pl] of placed) {
-    const who = byId.get(id)
-    if (pl.kind !== 'meet' || moving.has(id) || !who) continue
-    const top = pl.slot % 2 === 0
-    person(p, pl.seat.x, pl.seat.y, who, frame, top ? 1 : -1)
-    const tag = `${who.isMe ? '>' : ''}${who.name}`.slice(0, 8)
-    p.labels.push({ row: top ? (pl.seat.y - 2) / 2 : (pl.seat.y + 4) / 2, col: pl.seat.x - 3, text: tag, fg: who.isMe ? C.me : C.text, bg: C.meetFloor })
-  }
 
   for (const [id, at] of moving) {
     const who = byId.get(id)

@@ -1,4 +1,4 @@
-// 手機版人事室（2026-11-22 從使用者本機的客製伺服器併進來）：
+// 手機版人事室（2026-11-22 從本機客製伺服器 併進來）：
 //   招聘（開新對話）、調智力（換模型）、打斷／整理記憶／清空、解雇（結束並刪除對話）、員工檔案、薪水單（今天用量）、
 //   完整對話（像 Claude app 一樣看整段）、升職／調部門、排班（每天幾點替某位員工送一道命令）
 // 每位同事是哪種（狀態檔 addr 的 /tmp/cc-socks/<pid>.sock → <configDir>/sessions/<pid>.json）：
@@ -7,6 +7,7 @@
 // 招聘：Mac／Linux 開在 tmux；Windows 呼叫 scripts/open_role.py 開獨立視窗（hireWindows）。Codex 招聘只有 Mac／Linux
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { realHome } from './realHome'
 import { dirname, join } from 'node:path'
 
 export type Person = { id: string; name: string; agent?: string; code?: string; role?: string; team?: string }
@@ -20,13 +21,15 @@ export type HrDeps = {
   port: () => number
   /** 整桌排班（0.62.13）：協作桌名字（找不到＝沒有這張桌）、到時間對這桌做事（server.ts 給） */
   tableName?: (table: number) => string | undefined
-  tableRun?: (table: number, action: 'report' | 'meet', text: string, now: number) => { ok: boolean; msg: string }
+  tableRun?: (table: number, action: 'report', text: string, now: number) => { ok: boolean; msg: string }
 }
 let D: HrDeps
 export function initHr(deps: HrDeps) {
   D = deps
   mkdirSync(join(D.base, 'hr'), { recursive: true })
 }
+/** 測試用：目前的 deps（換掉的測試檔跑完要還原，不然 bun 同一個程序裡後面的測試檔讀到別人的 base；0.66.0 合併時加） */
+export const _hrDeps = (): HrDeps | undefined => D
 
 export const MODELS: Record<string, string> = { fable: 'Fable 5.2', opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5' }
 // 對話裡的外掛改請求用完整名稱（別名只有 /model、--model 認）
@@ -227,10 +230,22 @@ export function spawnSyncW(argv: string[], opts: SyncOpts & { timeout?: number }
   if (!win || r.exitCode !== null || !opts.timeout || Date.now() - t0 >= opts.timeout - 500 || r.stdout?.length || r.stderr?.length) return r
   return run(argv, opts)
 }
-const tmuxRaw = (args: string[], stdin?: string) => Bun.spawnSync([TMUX ?? 'tmux', ...args], { stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin), stdout: 'pipe', stderr: 'pipe', timeout: EXT_TIMEOUT_MS, killSignal: 'SIGKILL' })
+/**
+ * 測試防護（0.65.0，11/26 事故：hireAgy 的測試用到預設值，在使用者真的 tmux 開了 agy、用真 HOME）：
+ * 測試環境（bun test 的 NODE_ENV＝test，或 PO_TEST＝1）下，HOME 是真家目錄、或沒有隔離的 TMUX_TMPDIR（或還連著某台 tmux 的 TMUX），
+ * 就不碰 tmux、不招聘解雇，直接丟錯。remote/test-preload.ts 在每次 bun test 一開始就把 HOME、TMUX_TMPDIR 指到暫存資料夾。正式執行不受影響
+ */
+export function testGuard(env: Record<string, string | undefined> = process.env, home = homedir(), real: string | undefined = realHome()): string | undefined {
+  if (env.PO_TEST !== '1' && env.NODE_ENV !== 'test') return
+  if (!real || home === real) return '測試環境：HOME 是真的家目錄，不碰 tmux、不招聘解雇（測試要用假 HOME）'
+  if (!env.TMUX_TMPDIR || env.TMUX) return '測試環境：沒有隔離的 TMUX_TMPDIR（或還連著 TMUX），不碰 tmux、不招聘解雇'
+  return
+}
+const guard = () => { const why = testGuard(); if (why) throw new Error(why) }
+const tmuxRaw = (args: string[], stdin?: string) => (guard(), Bun.spawnSync([TMUX ?? 'tmux', ...args], { stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin), stdout: 'pipe', stderr: 'pipe', timeout: EXT_TIMEOUT_MS, killSignal: 'SIGKILL' }))
 /**
  * tmux 3.8：伺服器上只要有一個唯讀的 client（tmux attach -r）連著，從外面下的 send-keys 一律回「client is read-only」
- * （2026-11-24 實測：使用者用 attach -r 看主管的 tmux 對話的那段時間，招聘的員工全都送不了按鍵）。
+ * （2026-11-24 實測：使用者用 attach -r 看主管的 tmux 對話那段時間，招聘的員工全都送不了按鍵）。
  * 退路：一般文字與 Enter 改用 load-buffer＋paste-buffer 貼進去（不經過 client）。貼上的控制字元 TUI 會當成字面
  * （實測 Codex：貼 ESC 變成「^[」、貼 Ctrl-U 變成「^U」），所以 Escape、方向鍵、Shift+Tab 沒有退路，回清楚的原因
  */
@@ -274,7 +289,8 @@ export function addDirArgs(dirs: (string | undefined)[] = [], cwd?: string): str
  * 開 claude 時帶 --add-dir，免得每讀一次工作資料夾外的檔就停下來問（0.62.16）
  */
 export function hire(b: any, opts: { cwd?: string; addDirs?: (string | undefined)[] } = {}): { ok: boolean; text: string; sid?: string; need?: string } {
-  if (process.platform === 'win32') return hireWindows(b, opts)
+  guard()
+  if (process.platform === 'win32') return hireWindows(b, opts) // 0.64.0：Windows 開成視窗（open_role.py）；Mac／Linux 照舊 tmux
   if (!TMUX) return { ok: false, text: '這台電腦沒有 tmux，招聘目前只支援 Mac／Linux' }
   const name = String(b?.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim()
   if (!name || [...name].length > 20) return { ok: false, text: '名字要 1～20 個字' }
@@ -704,6 +720,7 @@ export async function closeSession(id: string): Promise<{ ok: boolean; text: str
 }
 
 export async function fire(id: string): Promise<{ ok: boolean; text: string }> {
+  guard()
   const p = procOf(id)
   if (!p) return { ok: false, text: '這位已經不在線' }
   const who = nameOf(id)
@@ -961,6 +978,69 @@ export function codexLineItems(line: string): ChatItem[] {
   return []
 }
 
+// ---------- agy 的完整對話（0.65.0）：~/.gemini/antigravity-cli/brain/<對話id>/.system_generated/logs/transcript(_full).jsonl ----------
+/**
+ * hook 記下的 transcriptPath：解開符號連結後要在 ~/.gemini/ 底下、檔名是 transcript.jsonl 或 transcript_full.jsonl（顧問審查：防用連結指到別的檔）。
+ * 不合格回 undefined（不讀）
+ */
+export function agyTranscript(tp: unknown, home = homedir()): string | undefined {
+  if (typeof tp !== 'string' || !tp || tp.includes('\0')) return
+  try {
+    const real = realpathSync(tp), root = realpathSync(join(home, '.gemini'))
+    if (!real.startsWith(root + '/')) return
+    const base = real.slice(real.lastIndexOf('/') + 1)
+    if (base !== 'transcript.jsonl' && base !== 'transcript_full.jsonl') return
+    return statSync(real).isFile() ? real : undefined
+  } catch { return }
+}
+const agyUserText = (c: string): string => {
+  const m = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(c)
+  return (m ? m[1] : c.replace(/<([A-Z_]+)>[\s\S]*?<\/\1>/g, '')).trim()
+}
+/** 工具的一行說明：shell 指令、檔案路徑、MCP 的 伺服器/工具 */
+function agyToolDesc(name: string, a: any): string {
+  if (!a || typeof a !== 'object') return ''
+  if (name === 'call_mcp_tool') return `${a.ServerName ?? ''}/${a.ToolName ?? ''}`
+  const v = a.CommandLine ?? a.Path ?? a.AbsolutePath ?? a.Url ?? a.Query ?? a.toolSummary
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').slice(0, 120) : ''
+}
+/**
+ * agy 紀錄的一行 → 畫面項目（跟 codexLineItems 同一套欄位）：USER_INPUT＝你說的（只取 <USER_REQUEST> 裡面），PLANNER_RESPONSE＝它回的（只取 content，
+ * 不送 thinking）＋工具列，GENERIC＝工具結果。agy 的結果不帶呼叫 id，照實測它緊接在呼叫那一步之後、一個呼叫一步：
+ * 第 p 步的第 i 個呼叫配第 p+1+i 步的結果（id 用步數），不用記狀態，往前翻頁也對得上
+ */
+export function agyLineItems(line: string): ChatItem[] {
+  if (!line.includes('"type"')) return []
+  let j: any
+  try { j = JSON.parse(line) } catch { return [] }
+  const at = Date.parse(j.created_at) || undefined, step = Number(j.step_index)
+  const content = typeof j.content === 'string' ? j.content : ''
+  if (j.type === 'USER_INPUT') {
+    const t = agyUserText(content)
+    return t ? [{ k: 'user', at, text: CUT(t, 20000) }] : []
+  }
+  if (j.type === 'PLANNER_RESPONSE') {
+    const out: ChatItem[] = []
+    if (content.trim()) out.push({ k: 'ai', at, text: CUT(content.trim(), 60000) })
+    const calls = Array.isArray(j.tool_calls) ? j.tool_calls : []
+    calls.forEach((c: any, i: number) => {
+      const name = String(c?.name ?? '')
+      const shown = name === 'call_mcp_tool' && typeof c?.args?.ToolName === 'string' ? c.args.ToolName : name
+      let input = ''
+      try { input = JSON.stringify(c?.args ?? {}) } catch {}
+      out.push({ k: 'tool', at, id: Number.isFinite(step) ? `s${step + 1 + i}` : '', name: shown, desc: agyToolDesc(name, c?.args), input: CUT(input, 4000) })
+    })
+    return out
+  }
+  if (j.type === 'GENERIC' && Number.isFinite(step)) {
+    const body = content.replace(/^(?:(?:Created|Completed) At: .*\n?)+/, '').trim()
+    const err = j.status === 'ERROR'
+    const text = [err && typeof j.error === 'string' ? j.error : '', body].filter(Boolean).join('\n')
+    return [{ k: 'result', id: `s${step}`, ...(err ? { err: true } : {}), text: CUT(text, 4000) }]
+  }
+  return []
+}
+
 /**
  * 人事令：orders/<id>.json { nonce, at, role?, team?, title?, cpFile? }。Claude 的外掛（register.tsx takeOrder）、
  * Codex 的看守（codex_office.py apply_order，0.63.6）直接改身分，不經模型；同一道令只套一次（.done.json 記 nonce），10 分鐘作廢。
@@ -1015,7 +1095,8 @@ export function staffing(id: string, b: any): { ok: boolean; text: string } {
 
 // ---------- 📅 排班：每天（或平日）幾點幾分，替某位員工送一道命令。存在 remote-schedule-<port>.json ----------
 // 認人：先比 session id，不在線就找同 ListAgents 名稱、再找同名牌的（對話重開 id 會換）
-// 整桌排班（roadmap 第 8 項，0.62.13）：table＝協作桌號（到時間送給當下坐在這桌的每個人，不存固定名單）；action＝report（各自回報主管、主管整理一份）或 meet（照第 9 項整桌開會，題目＝text）；
+// 整桌排班（roadmap 第 8 項，0.62.13）：table＝協作桌號（到時間送給當下坐在這桌的每個人，不存固定名單）；action＝report（各自回報主管、主管整理一份）
+// 開會（meet）拿掉了（使用者 11/27、顧問裁示 ④）：新增送 meet 回錯誤；已經排好的 meet 停用、標示，留給使用者自己刪（不自動刪、不改成各自回報）；
 // days 多 weekly（每週幾，dow＝0 週日～6 週六）
 type Shift = { sid: string; who: { id: string; agent?: string; name: string }; time: string; days: 'daily' | 'weekdays' | 'weekly'; dow?: number; table?: number; action?: 'report' | 'meet'; text: string; on: boolean; autoDay?: string; last?: { day: string; at: number; ok: boolean; msg: string } }
 const DOW = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
@@ -1023,6 +1104,9 @@ export const daysText = (x: { days: string; dow?: number }) => (x.days === 'week
 /** 這筆排班今天要不要跑 */
 export const dayMatch = (x: { days: string; dow?: number }, d: Date) => x.days === 'daily' || (x.days === 'weekdays' ? d.getDay() >= 1 && d.getDay() <= 5 : x.days === 'weekly' ? d.getDay() === (x.dow ?? 1) : false)
 const shiftFile = () => join(D.base, `remote-schedule-${D.port()}.json`)
+export const MEET_GONE = '開會功能已拿掉，這筆已停用，可以刪掉'
+/** 舊的整桌開會排班：不再跑 */
+export const shiftGone = (x: { action?: string }) => x.action === 'meet'
 export function shifts(): Shift[] {
   try { const j = JSON.parse(readFileSync(shiftFile(), 'utf8')); return Array.isArray(j) ? j : [] } catch { return [] }
 }
@@ -1034,16 +1118,17 @@ export function editShift(b: any): { ok: boolean; text: string } {
     if (!name) return { ok: false, text: '找不到這張協作桌' }
     const time = String(b.time ?? '')
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { ok: false, text: '時間要像 08:30' }
-    const action = b.action === 'meet' ? 'meet' : 'report'
-    const text = typeof b.text === 'string' ? b.text.trim().slice(0, action === 'meet' ? 40 : 2000) : ''
-    if (!text) return { ok: false, text: action === 'meet' ? '開會要有題目' : '要交代什麼？' }
+    if (b.action === 'meet') return { ok: false, text: '開會功能已拿掉，整桌排班只能選「各自回報」' }
+    const action = 'report' as const
+    const text = typeof b.text === 'string' ? b.text.trim().slice(0, 2000) : ''
+    if (!text) return { ok: false, text: '要交代什麼？' }
     if (list.length >= 50) return { ok: false, text: '排班太多了（最多 50 筆）' }
     const days = b.days === 'weekdays' ? 'weekdays' : b.days === 'weekly' ? 'weekly' : 'daily'
     const dow = days === 'weekly' ? Math.max(0, Math.min(6, Math.floor(Number(b.dow)) || 0)) : undefined
     const x: Shift = { sid: crypto.randomUUID().slice(0, 8), who: { id: `table:${table}`, name: `整桌：${name}` }, time, days, ...(dow !== undefined ? { dow } : {}), table, action, text, on: true }
     list.push(x)
     saveShifts(list)
-    return { ok: true, text: `📅 排好了：${daysText(x)} ${time} ${action === 'meet' ? `「${name}」整桌開會：${text}` : `「${name}」整桌各自回報`}` }
+    return { ok: true, text: `📅 排好了：${daysText(x)} ${time} 「${name}」整桌各自回報` }
   }
   if (b?.op === 'add') {
     const c = D.people().find(x => x.id === b.id)
@@ -1062,15 +1147,17 @@ export function editShift(b: any): { ok: boolean; text: string } {
   const i = list.findIndex(x => x.sid === b?.sid)
   if (i < 0) return { ok: false, text: '找不到這筆排班' }
   if (b.op === 'del') { const [x] = list.splice(i, 1); saveShifts(list); return { ok: true, text: `刪掉 ${x.who.name} ${x.time} 的排班` } }
+  if (shiftGone(list[i]) && (b.op === 'toggle' || b.op === 'run')) return { ok: false, text: MEET_GONE }
   if (b.op === 'toggle') { list[i].on = !list[i].on; saveShifts(list); return { ok: true, text: list[i].on ? '排班恢復' : '排班暫停' } }
   if (b.op === 'run') return { ok: true, text: runShift(list, i, Date.now()) }
   return { ok: false, text: '不認得的動作' }
 }
 function runShift(list: Shift[], i: number, now: number, auto = false): string {
   const x = list[i]
+  if (shiftGone(x)) return `${x.who.name}：${MEET_GONE}` // 舊的開會排班：不跑、不記結果
   if (auto) x.autoDay = dayOf(now) // 只有自動跑的才記「今天跑過」；手動「現在跑」不影響當天的排班
   if (x.table !== undefined) {
-    const r = D.tableRun ? D.tableRun(x.table, x.action ?? 'report', x.text, now) : { ok: false, msg: '這台伺服器不支援整桌排班' }
+    const r = D.tableRun ? D.tableRun(x.table, 'report', x.text, now) : { ok: false, msg: '這台伺服器不支援整桌排班' }
     x.last = { day: dayOf(now), at: now, ok: r.ok, msg: r.msg }
     saveShifts(list)
     return `${x.who.name}：${r.msg}`
@@ -1091,7 +1178,7 @@ export function startShiftClock() {
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
     const list = shifts()
     list.forEach((x, i) => {
-      if (x.on && x.time === hm && dayMatch(x, d) && x.autoDay !== dayOf(now)) runShift(list, i, now, true)
+      if (x.on && !shiftGone(x) && x.time === hm && dayMatch(x, d) && x.autoDay !== dayOf(now)) runShift(list, i, now, true)
     })
   }, 20000)
 }
@@ -1127,6 +1214,7 @@ export function codexBrief(o: { name: string; title?: string; team?: string; rol
 /** pid／start＝pane 裡那支程序（pane_pid）和它的啟動時間（世代，0.63.39）：沒有 id 的回收只認這一支 */
 export type Launch = { tmux: string; pane: string; marker: string; pid?: number; start?: string }
 export function hireCodex(b: any, opts: { cwd?: string; addDirs?: (string | undefined)[]; cpFile?: string; launch?: boolean; hold?: boolean } = {}): { ok: boolean; text: string; sid?: string; launch?: Launch } {
+  guard()
   if (!TMUX) return { ok: false, text: '這台電腦沒有 tmux，招聘目前只支援 Mac／Linux' }
   const exe = codexBin()
   if (!existsSync(exe)) return { ok: false, text: '這台電腦沒有 codex 指令（先裝 Codex CLI）' }
@@ -1188,19 +1276,19 @@ export const START_CHECK_MS = 4000
  * hireCodex({ hold }) 開的視窗有 remain-on-exit：期間內 pane 死了就讀畫面最後幾行和結束碼、收掉這個 session（只收這次開的那個 pane），回失敗；
  * 撐過就把 remain-on-exit 關掉（之後正常結束照舊關視窗）。session 已經不在（沒能保留畫面）也回失敗
  */
-export async function codexStarted(session: string, run: (a: string[], ms: number) => Promise<{ code: number | null; out: string; err: string }> = (a, ms) => spawnBounded([TMUX ?? 'tmux', ...a], ms), sleep: (ms: number) => Promise<unknown> = ms => Bun.sleep(ms), ms = START_CHECK_MS): Promise<{ ok: true } | { ok: false; text: string }> {
+export async function codexStarted(session: string, run: (a: string[], ms: number) => Promise<{ code: number | null; out: string; err: string }> = (a, ms) => spawnBounded([TMUX ?? 'tmux', ...a], ms), sleep: (ms: number) => Promise<unknown> = ms => Bun.sleep(ms), ms = START_CHECK_MS, who: 'Codex' | 'agy' = 'Codex'): Promise<{ ok: true } | { ok: false; text: string }> {
   const t = `=${session}:`, until = Date.now() + ms
   for (;;) {
     const r = await run(['display', '-p', '-t', t, '#{session_id} #{pane_id} #{pane_dead} #{pane_dead_status}'], 1500)
     const [sid = '', pane = '', dead = '', status = ''] = r.code === 0 ? r.out.trim().split(/\s+/) : []
     // 找不到這個 session：tmux 有時回錯誤、有時回 0 但印空的（實測），兩種都算已經不在
-    if ((r.code === 0 && !/^\$\d+$/.test(sid)) || (r.code !== 0 && r.code !== null && /can't find|no server running|not found/i.test(r.err))) return { ok: false, text: 'Codex 視窗一開就關了，沒有留下畫面（看不到結束碼）：請到電腦上用 codex 開一次看錯誤' }
+    if ((r.code === 0 && !/^\$\d+$/.test(sid)) || (r.code !== 0 && r.code !== null && /can't find|no server running|not found/i.test(r.err))) return { ok: false, text: `${who} 視窗一開就關了，沒有留下畫面（看不到結束碼）：請到電腦上用 ${who === 'agy' ? 'agy' : 'codex'} 開一次看錯誤` }
     if (r.code === 0) {
       if (dead === '1') {
         const screen = await run(['capture-pane', '-p', '-S', '-50', '-t', pane || t], 1500) // 連捲動紀錄：死掉時畫面會往上推（實測）
         const last = screen.code === 0 ? deadScreen(screen.out) : ''
         await reapOwnAsync(sid, pane, undefined, run, Date.now() + 3000).catch(() => false)
-        return { ok: false, text: `Codex 一開就結束了（結束碼 ${status || '?'}）${last ? `：${last}` : '，畫面沒有留下訊息'}` }
+        return { ok: false, text: `${who} 一開就結束了（結束碼 ${status || '?'}）${last ? `：${last}` : '，畫面沒有留下訊息'}` }
       }
     }
     if (Date.now() >= until) break
@@ -1301,6 +1389,8 @@ export function codexReady(screenWithEscapes: string): string | undefined {
   if (after !== '' && !after.startsWith('\x1b[2m')) return '他的輸入框裡有還沒送出的字，先不動'
   return
 }
+/** 給叫醒 agy（agyWake.ts）用的 tmux：跟這裡其他動作同一條路（唯讀 client 連著時一樣記下來、文字和 Enter 有退路） */
+export const tmuxRun = (...args: string[]) => tmux(...args)
 /** 同一個 pane 一次只做一件事（0.63.19，複驗第 11 項）：手機連按兩個鍵，字會交錯、讀回會讀到別人的結果 */
 const paneBusy = new Map<string, Promise<unknown>>()
 export async function withPane<T>(pane: string, fn: () => Promise<T>): Promise<T> {
@@ -1390,6 +1480,7 @@ export async function codexModel(id: string, model: string): Promise<{ ok: boole
 
 /** 解雇：結束程序、關 tmux，紀錄檔搬到垃圾桶的「像素辦公室解雇-<日期>」（倒垃圾前救得回來；主管 2026-11-23：不用 codex delete 永久刪） */
 export async function codexFire(id: string): Promise<{ ok: boolean; text: string }> {
+  guard()
   const p = codexProc(id)
   if (!p) return { ok: false, text: '這位已經不在線' }
   if (!p.pane || p.shared) return { ok: false, text: NOT_TMUX }
@@ -1419,7 +1510,7 @@ export const STUCK_PATTERNS: [RegExp, string][] = [
   [/New MCP server found|Use this and all future MCP servers/i, '要不要啟用這個資料夾的 MCP 伺服器'],
   [/Select login method|Sign in with ChatGPT|Please run \/login|Not logged in/i, '要登入'],
   [/Choose the text style|Let's get started/i, '第一次使用的設定畫面'],
-  [/Do you want to (proceed|make this edit|allow)|Would you like to run the following command|Allow command\?/i, '權限確認'],
+  [/Do you want to (proceed|make this edit|allow)|Would you like to run the following command|Allow command\?|Allow calling this tool\?/i, '權限確認'], // agy 的 MCP 詢問（spike 4.9）
 ]
 /** 從畫面認出確認畫面：回傳標題（認不出回 undefined） */
 export function stuckTitle(screen: string): string | undefined {
@@ -1474,6 +1565,16 @@ export const stuckView =() => [...stuck.values()].map(s => ({ ...s, options: s.o
 // 對不上（畫面換了、那個選項不見了）就不送
 type ParsedOpt = StuckOpt & { keys: string[] }
 const BOX = /^\s*[│┃║]|[\s│┃║]+$/g
+/** 沒有編號的選項清單：游標行「> 文字」連同上下緊鄰、縮排兩格以上的行（提示行 ↑/↓ 不算） */
+function unnumbered(lines: string[]): { label: string; cur: boolean }[] {
+  const i = lines.findIndex(l => /^\s*>\s+\S/.test(l))
+  if (i < 0) return []
+  const opt = (l: string) => /^\s{2,}\S/.test(l) && !/↑\/↓|esc to|enter /i.test(l) && l.trim().length <= 80
+  let a = i, b = i
+  while (a > 0 && opt(lines[a - 1])) a--
+  while (b < lines.length - 1 && opt(lines[b + 1])) b++
+  return lines.slice(a, b + 1).map((l, k) => ({ label: l.replace(/^\s*>?\s*/, '').trim(), cur: a + k === i }))
+}
 /** 從畫面解析可以按的選項：最後一段 1. 2. 3. 編號清單（游標 ❯／› 所在＝目前選的那項）；沒有編號清單時看 (y/n)；有 Esc 提示加「取消」 */
 export function stuckOptions(screen: string): ParsedOpt[] {
   const lines = screen.split('\n').map(l => l.replace(BOX, ''))
@@ -1492,6 +1593,10 @@ export function stuckOptions(screen: string): ParsedOpt[] {
       const d = o.n - 1 - cur
       out.push({ id: `n${o.n}`, label: `${o.n}. ${o.label}`, keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] })
     }
+  } else if (/↑\/↓ Navigate/.test(screen) && unnumbered(lines).length >= 2) {
+    // agy（0.65.0）：沒有編號的清單（「> Yes, I trust this folder」「  No, exit」＋「↑/↓ Navigate」），游標行是 >
+    const opts = unnumbered(lines), cur = Math.max(0, opts.findIndex(o => o.cur))
+    opts.forEach((o, i) => { const d = i - cur; out.push({ id: `u${i + 1}`, label: o.label, keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] }) })
   } else if (/\((y|Y)\/(n|N)\)|\[(y|Y)\/(n|N)\]/.test(screen)) {
     out.push({ id: 'y', label: '是（y）', keys: ['y', 'Enter'] }, { id: 'n', label: '否（n）', keys: ['n', 'Enter'] })
   } else if (/enter to (confirm|continue)|press enter/i.test(screen)) {
@@ -1508,7 +1613,8 @@ const realIO: StuckIO = {
   sleep: ms => new Promise(r => setTimeout(r, ms)),
 }
 /** 使用者在手機上點了卡片的選項 */
-export async function pressStuck(id: string, opt: string, io: StuckIO = realIO): Promise<{ ok: boolean; text: string }> {
+/** refuse：送鍵前對剛抓的整個畫面再檢查一次（自動允許用：排除清單要看畫面上的指令，stuck 的標題只有「權限確認」）；回傳文字＝不送的原因 */
+export async function pressStuck(id: string, opt: string, io: StuckIO = realIO, refuse?: (screen: string) => string | undefined): Promise<{ ok: boolean; text: string }> {
   const s = [...stuck.values()].find(x => x.id === id)
   if (!s) return { ok: false, text: '這個確認畫面已經不在了' }
   if (!s.options.some(o => o.id === opt)) return { ok: false, text: '卡片上沒有這個選項' }
@@ -1519,6 +1625,8 @@ export async function pressStuck(id: string, opt: string, io: StuckIO = realIO):
     s.title = title; s.options = stuckOptions(now).map(x => ({ id: x.id, label: x.label }))
     return { ok: false, text: '畫面換了，沒有送按鍵；看一下新的選項再按' }
   }
+  const why = refuse?.(now)
+  if (why) return { ok: false, text: why }
   for (const k of o.keys) { if (!io.send(s.session, k)) return { ok: false, text: tmuxReadonly() ? READONLY_TEXT : '按鍵送不過去（tmux 失敗）' }; await io.sleep(80) }
   await io.sleep(1500)
   const after = io.capture(s.session), t2 = stuckTitle(after)
@@ -1752,7 +1860,155 @@ export function codexCap(id: string): Cap {
   if (!p.pane) return { src: 'terminal', can: { model: false, effort: false, perm: false, key: false, fire: false }, why: { all: '開在一般終端機視窗的 Codex 沒辦法從手機操作（只有從手機招聘、開在電腦背景的可以）' } }
   return { src: 'tmux', can: { model: true, effort: true, perm: true, key: true, fire: true, handoffApp: true, handoffTmux: false }, why: { handoffTmux: '已經在電腦背景' } }
 }
-export const agyCap: Cap = { src: 'other', can: { model: false, effort: false, perm: false, key: false, fire: false }, why: { all: 'agy 不能從手機操作' } }
+// ---------- agy（0.65.0）：從辦公室招進 tmux；開在 tmux 的能打斷、解雇，其他（Gemini App、一般終端機）只能傳話 ----------
+const AGY_MAC = '/Applications/Gemini.app/Contents/Helpers/agy'
+/** 找 agy：PATH → Gemini.app 內附的（同 agy_office.py agy_exe 的順序；Windows 沒有 tmux，不招） */
+export const agyBin = (which: (n: string) => string | null = n => Bun.which(n), mac = AGY_MAC): string | undefined => which('agy') ?? (existsSync(mac) ? mac : undefined)
+const AGY_APP = '在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到'
+const AGY_TERM = '開在一般終端機的 agy 只能傳話（從辦公室招聘、開在電腦背景的才能打斷、解雇）'
+type AgyProc = { pid: number; cid: string; surface?: string; pane?: string; tmuxSession?: string }
+/** agy-<對話id> → 它的程序與 tmux 位置：hook 記的 pid（agy 本身），沿 ppid 往上對到 tmux pane（同 codexProc） */
+export function agyProc(id: string, pane: (pid: number) => { pane: string; tmuxSession: string } | undefined = paneOfPid): AgyProc | undefined {
+  const cid = /^agy-([\w.-]{1,80})$/.exec(id)?.[1]
+  if (!cid) return
+  let s: any
+  try { s = JSON.parse(readFileSync(join(D.base, 'sessions', `${id}.json`), 'utf8')) } catch { return }
+  if (s.left) return
+  const surface = s.surface === 'app' ? 'app' : s.surface === 'cli' ? 'cli' : undefined
+  const pid = Number(s.pid) || 0
+  if (surface === 'app' || !pid || !pidAlive(pid)) return { pid, cid, surface }
+  return { pid, cid, surface, ...(pane(pid) ?? {}) }
+}
+export const agyCapOf = (p: AgyProc | undefined): Cap => {
+  const off = { model: false, effort: false, perm: false, key: false, fire: false }
+  if (p?.surface === 'app') return { src: 'app', can: off, why: { all: AGY_APP } }
+  if (p?.pane) return { src: 'tmux', can: { ...off, key: true, fire: true }, why: { model: 'agy 的智力要在 agy 裡換', effort: 'agy 的投入程度要在 agy 裡換', perm: 'agy 的模式是全域設定，辦公室不改' } }
+  return { src: p ? 'terminal' : 'other', can: off, why: { all: p ? AGY_TERM : 'agy 不能從手機操作' } }
+}
+export const agyCap = (id: string): Cap => agyCapOf(agyProc(id))
+/** 打斷：開在 tmux 的送 Esc */
+export async function agyKey(id: string, key: string): Promise<{ ok: boolean; text: string }> {
+  const p = agyProc(id)
+  if (!p) return { ok: false, text: '這位已經不在線' }
+  if (!p.pane) return { ok: false, text: p.surface === 'app' ? AGY_APP : AGY_TERM }
+  if (key !== 'esc') return { ok: false, text: 'agy 只能從這裡打斷' }
+  if (tmux('send-keys', '-t', p.pane, 'Escape').exitCode !== 0) return { ok: false, text: tmuxReadonly() ? READONLY_TEXT : '按鍵送不過去' }
+  return { ok: true, text: '✋ 叫 agy 先停下來' }
+}
+/** 解雇：結束 agy、收掉辦公室開的 tmux（po-agp-…；照 codexFire）。對話紀錄在 ~/.gemini，不搬（不動 agy 的資料夾） */
+export async function agyFire(id: string): Promise<{ ok: boolean; text: string }> {
+  guard()
+  const p = agyProc(id)
+  if (!p) return { ok: false, text: '這位已經不在線' }
+  if (!p.pane) return { ok: false, text: p.surface === 'app' ? AGY_APP : AGY_TERM }
+  const who = nameOf(id)
+  try { process.kill(p.pid, 'SIGTERM') } catch { return { ok: false, text: `${who} 關不掉` } }
+  for (let i = 0; i < 20; i++) { await Bun.sleep(250); try { process.kill(p.pid, 0) } catch { break } }
+  if (p.tmuxSession?.startsWith('po-')) tmux('kill-session', '-t', p.tmuxSession)
+  return { ok: true, text: `👋 解雇了 ${who}（agy）：對話紀錄留在 agy 那邊` }
+}
+/**
+ * 招聘的 agy 只對這段對話放行辦公室自己的四個 MCP 工具（--settings：只套用這次、不存檔；2026-11-26 實測 agy 預設的 auto 模式呼叫 MCP 也會問，
+ * 招進來第一件事就是 office_profile，沒人按就卡住）。格式照 agy「Persist to settings.json」寫出的 permissions.allow
+ */
+/** 只給辦公室招的 agy（hireAgy 的 --settings，只對那段對話有效、不寫 settings.json）：辦公室四個工具不再詢問。
+ * 顧問 11/27 裁示 C：工具名逐一寫全、不用萬用字元、不放行任何非辦公室的工具 */
+export const AGY_OFFICE_TOOLS = [
+  'mcp(pixel-office_office/office_profile)',
+  'mcp(pixel-office_office/office_roster)',
+  'mcp(pixel-office_office/office_send)',
+  'mcp(pixel-office_office/office_takeover)',
+] as const
+export const AGY_OFFICE_SETTINGS = JSON.stringify({ permissions: { allow: AGY_OFFICE_TOOLS } })
+/** 第一句話：agy 不收人事令，請它自己用 office_profile 登記職稱、主管（名牌照預設：工作資料夾名） */
+export function agyBrief(o: { name: string; title?: string; team?: string; task?: string; cpFile?: string }): string {
+  const title = [...(o.title?.trim() || o.name)].slice(0, 16).join('')
+  const args = JSON.stringify({ title, ...(o.team ? { team: o.team } : {}) })
+  return [
+    `你是「${o.name}」，從手機像素辦公室招進來的 agy，一律用繁體中文。`,
+    `先登記：call_mcp_tool(ServerName="pixel-office_office", ToolName="office_profile", Arguments=${args})（不在工具清單裡也照樣呼叫）。${o.team ? `主管是 ${o.team}，有事用 office_send 向它回報。` : ''}`,
+    ...(!o.cpFile ? [] : o.task?.includes(o.cpFile) ? [`對話被壓縮後，先重讀 ${o.cpFile} 的最後一筆再繼續。`]
+      : [`做到一個段落、收工前，在 ${o.cpFile} 存一筆檢查點（「## YYYY-MM-DD HH:mm ${o.name}」＋做完／卡在／下一步，只往後加）。對話被壓縮後，先重讀這個檔的最後一筆再繼續。`]),
+    o.task?.trim() ? `任務：${o.task.trim()}` : '登記完回一句「到了」就好，等使用者交代。',
+  ].join('\n')
+}
+/**
+ * 從辦公室招 agy（0.65.0）：tmux 開 po-agp-<8 碼>，工作資料夾用 tmux 的 -c（agy 的 -c 是「接續上一段對話」，不是資料夾），
+ * 帶 AGY_CLI_DISABLE_AUTO_UPDATE=1；座位先釘暫代 id（agp-<8 碼>），它登記成 agy-<對話id> 後 server.ts 換過去（同 Codex）。
+ * hold：remain-on-exit，給 agyStarted（＝codexStarted）讀一開就結束的畫面
+ */
+export function hireAgy(b: any, opts: { cwd?: string; addDirs?: (string | undefined)[]; cpFile?: string; hold?: boolean } = {}, findAgy: () => string | undefined = agyBin): { ok: boolean; text: string; sid?: string } {
+  guard()
+  if (!TMUX) return { ok: false, text: '這台電腦沒有 tmux，招聘目前只支援 Mac／Linux' }
+  const exe = findAgy()
+  if (!exe) return { ok: false, text: '這台電腦沒有 agy（先裝 Gemini.app，或 agy CLI）' }
+  const name = String(b?.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim()
+  if (!name || [...name].length > 20) return { ok: false, text: '名字要 1～20 個字' }
+  const dirs = D.hireDirs()
+  const dir = opts.cwd && existsSync(opts.cwd) ? { name: opts.cwd, path: opts.cwd } : dirs.find(d => d.path === b.dir) ?? dirs[0]
+  if (!dir) return { ok: false, text: '沒有可用的上班地點' }
+  const team = typeof b.team === 'string' && b.team.trim() ? b.team.trim().slice(0, 60) : undefined
+  const sid = `agp-${crypto.randomUUID().slice(0, 8)}`
+  const cpFile = opts.cpFile ?? join(D.base, 'checkpoints', `${name.replace(/[\\/:*?"<>|\s]+/g, '-')}-${sid.slice(4, 10)}.md`)
+  const add = [...new Set([...(opts.addDirs ?? []), dirname(cpFile)].filter((d): d is string => !!d && d !== dir.path))].flatMap(d => ['--add-dir', d])
+  const r = tmux('new-session', '-d', '-x', '220', '-y', '50', '-s', `po-${sid}`, '-c', dir.path,
+    'env', '-u', 'CLAUDE_CODE_CHILD_SESSION', '-u', 'ANTHROPIC_API_KEY', '-u', 'CLAUDECODE', 'AGY_CLI_DISABLE_AUTO_UPDATE=1',
+    exe, ...add, '--settings', AGY_OFFICE_SETTINGS, '-i', agyBrief({ name, title: b.title, team, task: b.task, cpFile }),
+    ...(opts.hold ? [';', 'set-option', '-w', '-t', `=po-${sid}:`, 'remain-on-exit', 'on'] : []))
+  if (r.exitCode !== 0) return { ok: false, text: `開不起來：${r.stderr.toString().trim() || r.exitCode}` }
+  try { mkdirSync(dirname(cpFile), { recursive: true }) } catch {}
+  watchHire(`po-${sid}`, name)
+  return { ok: true, text: `🧑‍💼 招聘了 ${name}（agy），大約二十秒後進辦公室（會花 Google 帳號的用量）`, sid }
+}
+
+/**
+ * ⚡ agy 本身自動執行（0.65.0）：只讀 ~/.gemini/config/config.json 的 permissionPreset 這一欄，不是 DEFAULT、REQUEST_REVIEW 的都當自動，讀不到也當自動。
+ * 不存、不記 log、不送出去；/state.json 只帶布林。mtime 沒變就用上次的（不每 2 秒重讀）。全域設定：App 的對話也一樣
+ */
+let presetSeen: { f: string; mtime: number; v: boolean } | undefined
+export function agySelfAuto(home = homedir()): boolean {
+  const f = join(home, '.gemini', 'config', 'config.json')
+  let mtime: number
+  try { mtime = statSync(f).mtimeMs } catch { return true }
+  if (presetSeen && presetSeen.f === f && presetSeen.mtime === mtime) return presetSeen.v
+  let v = true
+  try { const p = JSON.parse(readFileSync(f, 'utf8'))?.permissionPreset; if (typeof p === 'string') v = !/(?:^|_)(?:DEFAULT|REQUEST_REVIEW)$/.test(p) } catch {}
+  presetSeen = { f, mtime, v }
+  return v
+}
+/** repo 的 agy 外掛版號（agy/plugin.json）：狀態檔的 pluginVersion 跟它不同＝install 複製的那份是舊的 */
+let agyRepoVer: string | undefined
+export function agyPluginVersion(): string {
+  if (agyRepoVer === undefined) try { agyRepoVer = String(JSON.parse(readFileSync(join(import.meta.dir, '..', 'agy', 'plugin.json'), 'utf8')).version ?? '') } catch { agyRepoVer = '' }
+  return agyRepoVer
+}
+
+/**
+ * agy 外掛用的直譯器還在不在（0.65.1，顧問要求；草案 team-v2/下一版待辦-agy-直譯器-2026-11-27.md）：
+ * install 把跑它的 python 完整路徑寫進複製出來的 hooks.json（~/.claude/pixel-office/agy/plugin/）；Python 升級或移除後那個路徑就不在了，
+ * hook 全部靜靜失效、狀態檔也不再更新，所以由伺服器這邊看。只讀辦公室資料夾裡那份 hooks.json，不讀 ~/.gemini。
+ * 回 true＝寫的是完整路徑而且不在了；沒裝過（沒有那份）、寫的是 python 這種相對名稱（Windows、舊版）、讀不懂的都回 false
+ */
+export function agyPythonOf(hooks: unknown): string | undefined {
+  const all = Object.values((hooks as any)?.['pixel-office'] ?? {}).flat() as any[]
+  const cmd = all.map(h => h?.command).find(c => typeof c === 'string' && c.trim())
+  if (!cmd) return undefined
+  const m = /^\s*(?:"([^"]+)"|(\S+))/.exec(cmd)
+  return m ? m[1] ?? m[2] : undefined
+}
+let pyGoneSeen: { at: number; v: boolean } | undefined
+/** 測試用：清掉 10 秒的快取 */
+export const _resetAgyPython = () => { pyGoneSeen = undefined }
+export function agyPythonGone(home = homedir(), now = Date.now()): boolean {
+  if (pyGoneSeen && now - pyGoneSeen.at < 10e3 && home === homedir()) return pyGoneSeen.v
+  let v = false
+  try {
+    const py = agyPythonOf(JSON.parse(readFileSync(join(home, '.claude', 'pixel-office', 'agy', 'plugin', 'hooks.json'), 'utf8')))
+    v = !!py && /^(\/|[A-Za-z]:[\\/])/.test(py) && !existsSync(py)
+  } catch {}
+  if (home === homedir()) pyGoneSeen = { at: now, v }
+  return v
+}
 
 /** models_cache 裡看得到的全部模型（換模型只接受這些；0.63.19） */
 export function codexAllModels(home = CODEX_HOME()): { slug: string; name: string; efforts: string[] }[] {
@@ -1879,6 +2135,7 @@ async function runAsync(argv: string[], timeoutMs: number): Promise<string> {
  * 殺了 client 管子還可能被別的程序開著，等 EOF 會拖 60～90 秒）。拋錯也回 null。讀到的輸出在逾時時丟掉
  */
 export async function spawnBounded(argv: string[], ms: number): Promise<{ code: number | null; out: string; err: string }> {
+  if (/(^|\/)tmux$/.test(argv[0] ?? '')) guard() // 測試防護：tmux 走同一道檢查
   const none = { code: null, out: '', err: '' }
   if (ms <= 0) return none
   let timer: ReturnType<typeof setTimeout> | undefined

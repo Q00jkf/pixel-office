@@ -2,12 +2,12 @@
 // 只是輸出一張 SVG 字串（面板的 Svg 元素），美術用 sheetV2.ts 的縮小素材表（原圖太大放不進面板的 131072 字元上限）。
 // 純資料、不依賴 $：register.tsx 給名單、座位（officeV2.assign 排好的）、協作桌、畫面大小。
 // 單位：「格」（一張 4 人桌約 78 格寬），跟手機版一樣；SVG 的 viewBox 就用格。
-// 沒搬的（跟手機版一樣先不做）：走路動畫、開會走去會議室、寵物、家具選單
+// 沒搬的（跟手機版一樣先不做）：走路動畫、寵物、家具選單（開會 2026-11-27 整個拿掉）
 import { SVG_MAX } from './scene'
-import { V2_ANCHOR, V2_INK_LEFT, V2_SHEET_H, V2_SHEET_PNG, V2_SHEET_W, V2_SPRITES, V2_TABLES } from './sheetV2'
+import { V2_ANCHOR, V2_HOLO_ALPHA, V2_WORK_LIGHTS, V2_INK_LEFT, V2_SHEET_H, V2_SHEET_PNG, V2_SHEET_W, V2_SPRITES, V2_TABLES } from './sheetV2'
 
-export type V2Person = { id: string; plate: string; mode: string; role?: string; kind?: string; species?: string; seat?: string; approval?: string; meeting?: boolean }
-export type V2Table = { id: number; name: string; size: number; teamName?: string; label?: string; status?: string; waiting?: number; blocked?: number; noBoss?: boolean; handover?: boolean; meeting?: string; grouped?: boolean }
+export type V2Person = { id: string; plate: string; mode: string; role?: string; kind?: string; species?: string; seat?: string; approval?: string }
+export type V2Table = { id: number; name: string; size: number; teamName?: string; label?: string; status?: string; waiting?: number; blocked?: number; noBoss?: boolean; handover?: boolean; grouped?: boolean; splitOf?: number; part?: number }
 
 const AISLE = 24, SIDE = 10, TOP = 70, BOTTOM = 52
 // 協作桌：桌牌在近側名牌下面（跟 scene.js 一樣）；每排之間多留 4 格給桌牌
@@ -17,7 +17,8 @@ const BACK_K = 1.08, CLIP_K = 0.3
 const SIT_H = 25.5
 // 遠側獨立椅子（跟 scene.js 的 FAR_FIX 一樣，mg2 逐座量的補正：倍率、dx、dy（原圖 px））；主管坐高背椅時名牌、泡泡上移 BOSS_LIFT
 const FAR_FIX: Record<string, [number, number, number][]> = {
-  ctable2: [[1.105, 8, 2]], ctable4: [[1, 0, 0], [1.035, 8, 3]], ctable6: [[1.04, 1, 4], [1.06, 3, 5], [1.03, 4, 3]],
+  // 0.65.19 新 ctable4＝8 人桌中間兩欄，補正沿用 8 人桌第 2、3 欄（美術 README）；沒有 2、6 人桌了
+  ctable4: [[1.04, 3, 2], [1.025, 2, 0]],
   ctable8: [[1.045, 2, 2], [1.04, 3, 2], [1.025, 2, 0], [1.035, 2, 2]], office2: [[1.04, 4, 0], [1.04, 8, 0]],
 }
 const BOSS_LIFT = 2
@@ -27,6 +28,7 @@ const FONT = "'Microsoft JhengHei','PingFang TC','Noto Sans TC','Noto Sans CJK T
 
 const sp = (n: string) => V2_SPRITES[n]
 const ar = (n: string) => (sp(n) ? sp(n)[5] / sp(n)[4] : 1)
+export const LITE_AT = Math.floor(SVG_MAX * 0.9) // 0.64.2：省略分級的門檻（上限的九成）
 const n2 = (v: number) => (Math.round(v * 100) / 100).toString()
 const xml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -36,7 +38,12 @@ function art(name: string): Art | undefined {
   if (!g || !sp(name) || !sp(name + '_over') || !g.cols.length) return undefined
   return { name, u: g.u, w: g.w, h: g.h, cols: g.cols }
 }
-const tableArt = (size: number) => art('ctable' + size) ?? art('ctable4')
+/**
+ * 桌圖：有這個大小的就用；沒有（新外掛配還沒重開的舊伺服器，送來 2、6 人桌）就用「座位數不少於它」的最小那張，
+ * 2 畫成 ctable4、6 畫成 ctable8，每個座位都有幾何（顧問裁示條件 2）；都沒有才退回 ctable4
+ */
+const TABLE_ARTS = Object.keys(V2_TABLES).map(k => /^ctable(\d+)$/.exec(k)?.[1]).filter((x): x is string => !!x).map(Number).sort((a, b) => a - b)
+const tableArt = (size: number) => art('ctable' + size) ?? art('ctable' + (TABLE_ARTS.find(n => n >= size) ?? 4)) ?? art('ctable4')
 
 type PT = V2Table & { cols: number; art: Art; w: number; h: number; x: number; y: number }
 type Desk = { d: number; x: number; y: number; w: number; h: number; art?: Art }
@@ -48,7 +55,8 @@ export function plan(cw: number, tables: V2Table[], officeNeed: number): Plan {
   const maxCols = Math.max(2, Math.min(8, Math.floor((cw / 2 - 2 * SIDE + AISLE) / (DW + AISLE))))
   const desksNeed = Math.ceil(officeNeed / 2)
   const cols = Math.max(2, Math.min(maxCols, desksNeed))
-  const tts = [...tables].sort((a, b) => a.id - b.id).flatMap(t => { const a = tableArt(t.size); return a ? [{ ...t, cols: t.size / 2, art: a, w: a.w, h: a.h, x: 0, y: 0 }] : [] })
+  // 0.65.15：分桌接在主桌後面（照 part），跟手機 scene.js 的 tableOrder 一樣
+  const tts = [...tables].sort((a, b) => ((a.splitOf ?? a.id) - (b.splitOf ?? b.id)) || ((a.part ?? 1) - (b.part ?? 1)) || (a.id - b.id)).flatMap(t => { const a = tableArt(t.size); return a ? [{ ...t, cols: t.size / 2, art: a, w: a.w, h: a.h, x: 0, y: 0 }] : [] })
   const w4 = (tableArt(4) ?? { w: 80 }).w
   const w = Math.max(2 * SIDE + cols * DW + (cols - 1) * AISLE, ...tts.map(t => t.w + 2 * SIDE), 2 * SIDE + 2 * Math.max(80, w4) + AISLE)
   const rows: PT[][] = []
@@ -163,7 +171,7 @@ export function lounge(w: number, lane: number, b: number): Decor[] {
 function decor(w: number, h: number, lane: number): Decor[] {
   const it: Decor[] = []
   const add = (name: string, x: number, y: number, ww: number, what?: V2Hit['what']) => it.push({ name, x, y, w: ww, what })
-  add('meeting', 5, 3, 56, 'meeting')
+  add('meeting', 5, 3, 56) // 會議區只是擺設（開會拿掉，2026-11-27），點了沒有選單
   const shelfX = w - 32
   add('bookshelf', shelfX, 3, 26, 'cabinet')
   const plantX = shelfX - 15
@@ -191,16 +199,33 @@ function decor(w: number, h: number, lane: number): Decor[] {
   add('plant', w - 37, b + 6, 26)
   return it
 }
-export type V2Hit = { what: 'printer' | 'cabinet' | 'mailbox' | 'calendar' | 'vending' | 'clock' | 'meeting' | 'window' | 'table'; x: number; y: number; w: number; h: number; table?: number }
+export type V2Hit = { what: 'printer' | 'cabinet' | 'mailbox' | 'calendar' | 'vending' | 'clock' | 'window' | 'table' | 'person'; x: number; y: number; w: number; h: number; table?: number; id?: string } // person（0.64.0）：點人開狀態卡，id＝session id
 
-/** 一張素材：巢狀 <svg> 裁切素材表（跟 vector.ts 的做法一樣），extra＝多加的屬性（clip-path、opacity） */
+/**
+ * 一張素材（0.64.2 縮減 A）：每種用到的素材在 <defs> 定義一次（裁切素材表的 <svg>），畫的時候只寫短的 <use>；
+ * 畫出來跟原本的巢狀 <svg> 一樣。SYMS 在每次 v2PanelSvgAt 開頭清空、結尾寫進 <defs>。extra＝多加的屬性（class）
+ */
+let SYMS = new Map<string, string>()
 function sprite(name: string, x: number, y: number, w: number, h?: number, extra = ''): string {
   const s = sp(name); if (!s) return ''
   const hh = h ?? w * s[5] / s[4]
-  return `<svg x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(hh)}" viewBox="${s[0]} ${s[1]} ${s[2]} ${s[3]}" preserveAspectRatio="none"${extra}><use href="#V"/></svg>`
+  let id = SYMS.get(name)
+  if (!id) SYMS.set(name, (id = 's' + SYMS.size.toString(36)))
+  // 照原尺寸畫（坐著的人、狀態圖示多半是）：不寫寬高，用定義裡的
+  const wh = n2(w) === n2(s[4]) && n2(hh) === n2(s[5]) ? '' : ` width="${n2(w)}" height="${n2(hh)}"`
+  return `<use href="#${id}" x="${n2(x)}" y="${n2(y)}"${wh}${extra}/>`
 }
+/** 素材的定義：帶原尺寸的 <svg>（<use> 沒寫寬高就用它的，寫了就照 <use> 的） */
+const symbolDefs = () => [...SYMS].map(([name, id]) => { const s = sp(name)!; return `<svg id="${id}" width="${n2(s[4])}" height="${n2(s[5])}" viewBox="${s[0]} ${s[1]} ${s[2]} ${s[3]}" preserveAspectRatio="none"><use href="#V"/></svg>` }).join('')
+/**
+ * 動畫（0.64.2 縮減 C）：打字兩張圖輪流、等你回覆的閃圈，改成共用的 CSS 動畫（一次定義、每個人只帶 class），取代每人各自的 <animate>。
+ * 跟原本的 SMIL 一樣：a0／a1＝新規格打字 0.56 秒、b0／b1＝舊規格 0.9 秒，前半段第一張、後半段第二張（step-end）；w＝閃圈 1.2 秒由 4 放大到 8、淡掉。
+ * STILL（省略第 3 級）：不加 class，打字停在第一張、閃圈停在 r=5（名牌顏色和圖示照舊看得出狀態）
+ */
+const ANIM_CSS = '<style>.a0,.a1{animation:po-t .56s step-end infinite}.b0,.b1{animation:po-t .9s step-end infinite}.a1,.b1{opacity:0;animation-name:po-u}@keyframes po-t{50%{opacity:0}}@keyframes po-u{0%{opacity:0}50%{opacity:1}}.w{animation:po-w 1.2s linear infinite}@keyframes po-w{from{r:4px;opacity:.95}to{r:8px;opacity:0}}</style>'
+let STILL = false, ANIM = false
 /** 這位是不是新規格（448×512 畫布，素材表裡有腳底錨點） */
-const isNew = (spc: string) => !!V2_ANCHOR[`full_${spc}_down_sit_0`]
+const isNew = (spc: string) => !!V2_ANCHOR[`work_${spc}_down_sit`] || !!V2_ANCHOR[`full_${spc}_down_sit_0`] // 0.65.10 起新規格的坐姿是工作圖
 /** 坐姿：新規格照腳底錨點放在座位的腳底線（s.feet）；舊規格腳底中心 (cx, bottom)、高 SIT_H。pose＝sit 或 type（新規格打字） */
 function seated(spc: string, facing: 'down' | 'up', pose: 'sit' | 'type', frameNo: number, s: Seat, extra = ''): string {
   if (isNew(spc)) {
@@ -214,31 +239,60 @@ function seated(spc: string, facing: 'down' | 'up', pose: 'sit' | 'type', frameN
   const w = SIT_H * r[4] / r[5]
   return sprite(name, s.cx - w / 2, s.bottom - SIT_H, w, SIT_H, extra)
 }
+/** 工作圖（0.65.10）：坐定以後的人物層 work_<角色>_<方向>_<sit|0|2>、遠側桌面層 _desk、Gemini 投影 _holo；面板只播 0、2 兩格 */
+const hasWork = (spc: string) => !!V2_ANCHOR[`work_${spc}_down_sit`]
+const HOLO_ALPHA = V2_HOLO_ALPHA ?? 0.5
+function workLayer(spc: string, facing: 'down' | 'up', f: 'sit' | 0 | 2, suf: '' | '_desk' | '_holo', s: Seat, extra = ''): string {
+  const name = `work_${spc}_${facing}_${f}${suf}`
+  const r = sp(name), a = V2_ANCHOR[name]; if (!r || !a) return ''
+  return sprite(name, s.cx + a[0], s.feet + a[1], r[4], r[5], suf === '_holo' ? `${extra} opacity="${HOLO_ALPHA}"` : extra)
+}
+/** 狀態燈（顧問第 11 點，必做）：工作中（打字、思考、讀檔）亮、打字時閃（a0）；待機不亮；位置跟手機共用 manifest 的 work_lights */
+const WORKING = new Set(['typing', 'thinking', 'reading'])
+/** 播工作動畫的狀態：打字、思考（使用者 11/28「思考的時候，也放工作動畫」；手機 scene.js 的 ANIM_MODES 同一組）。狀態燈照舊只有打字閃 */
+const animates = (mode: string) => mode === 'typing' || mode === 'thinking'
+function workLight(spc: string, facing: 'down' | 'up', mode: string, s: Seat): string {
+  const L0 = V2_WORK_LIGHTS[spc]?.[facing]; if (!L0 || !WORKING.has(mode)) return ''
+  const blink = mode === 'typing' && !STILL ? ((ANIM = true), ' class="a0"') : ''
+  return `<g${blink}><circle cx="${n2(s.cx + L0[0])}" cy="${n2(s.feet + L0[1])}" r="0.75" fill="#1e2433"/><circle cx="${n2(s.cx + L0[0])}" cy="${n2(s.feet + L0[1])}" r="0.5" fill="#4ade80"/></g>`
+}
+/** 打字輪流 0、2（a0／a1），其他狀態 sit；STILL（省略第 3 級）停在 0 */
+function workAnim(spc: string, facing: 'down' | 'up', typing: boolean, suf: '' | '_desk' | '_holo', s: Seat, extra = ''): string[] {
+  const swap = (svg: string, cls: string) => (svg ? ((ANIM = true), svg.replace(/^<use /, `<use class="${cls}" `)) : svg)
+  if (!typing) return [workLayer(spc, facing, 'sit', suf, s, extra)]
+  if (STILL || facing === 'up') return [workLayer(spc, facing, facing === 'up' ? 'sit' : 0, suf, s, extra)] // 背面打字被椅背擋住，面板不播
+  return [swap(workLayer(spc, facing, 0, suf, s, extra), 'a0'), swap(workLayer(spc, facing, 2, suf, s, extra), 'a1')]
+}
 /** 坐著的人：新規格正面打字輪流 type_0、type_2（面板字元上限放不下四格；背面打字被椅背擋住，面板不播）；舊規格正面打字輪流 sit_1、sit_2 */
 function person(spc: string, facing: 'down' | 'up', typing: boolean, s: Seat, extra = ''): string[] {
-  const swap = (svg: string, values: string, dur: string) => svg.replace(/>(<use)/, ` opacity="${values.split(';')[0]}"><animate attributeName="opacity" values="${values}" dur="${dur}" calcMode="discrete" repeatCount="indefinite"/>$1`)
+  if (hasWork(spc)) return [...(facing === 'up' ? workAnim(spc, 'up', typing, '_holo', s, extra) : []), ...workAnim(spc, facing, typing, '', s, extra)] // 近側投影在人後面
+  if (typing && STILL) return [seated(spc, facing, isNew(spc) && sp(`full_${spc}_${facing}_type_0`) ? 'type' : 'sit', isNew(spc) ? 0 : facing === 'down' && sp(`full_${spc}_down_sit_2`) ? 1 : 0, s, extra)]
+  const swap = (svg: string, cls: string) => (svg ? ((ANIM = true), svg.replace(/^<use /, `<use class="${cls}" `)) : svg)
   if (typing && isNew(spc) && sp(`full_${spc}_${facing}_type_0`) && sp(`full_${spc}_${facing}_type_2`)) {
-    return [swap(seated(spc, facing, 'type', 0, s, extra), '1;0', '0.56s'), swap(seated(spc, facing, 'type', 2, s, extra), '0;1', '0.56s')]
+    return [swap(seated(spc, facing, 'type', 0, s, extra), 'a0'), swap(seated(spc, facing, 'type', 2, s, extra), 'a1')]
   }
   if (typing && facing === 'down' && !isNew(spc) && sp(`full_${spc}_down_sit_2`)) {
-    return [swap(seated(spc, 'down', 'sit', 1, s, extra), '1;0', '0.9s'), swap(seated(spc, 'down', 'sit', 2, s, extra), '0;1', '0.9s')]
+    return [swap(seated(spc, 'down', 'sit', 1, s, extra), 'b0'), swap(seated(spc, 'down', 'sit', 2, s, extra), 'b1')]
   }
   return [seated(spc, facing, 'sit', 0, s, extra)]
 }
 
 /** 名牌寬度估計（全形字＝字高，半形約 0.6） */
 const textW = (t: string, size: number) => [...t].reduce((n, ch) => n + (/[ -~]/.test(ch) ? size * 0.6 : size), 0)
-function plateLabel(t: string, cx: number, y: number, size: number, bg: string, fg: string, edge: string, maxW: number): string {
+/** inG（0.64.2）：放在 PLATE_G 裡面，線寬、置中、粗體、字級 4.2 由外層繼承，不再每塊各寫一次（畫出來一樣） */
+const PLATE_G = '<g stroke-width="0.35" text-anchor="middle" font-weight="700" font-size="4.2">'
+function plateLabel(t: string, cx: number, y: number, size: number, bg: string, fg: string, edge: string, maxW: number, inG = false): string {
   let s = t
   while (textW(s, size) + 2 > maxW && [...s].length > 2) s = [...s].slice(0, -2).join('') + '…'
   const w = Math.min(maxW, textW(s, size) + 2), h = size * 1.45
-  return `<rect x="${n2(cx - w / 2)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="${n2(size * 0.3)}" fill="${bg}" stroke="${edge}" stroke-width="0.35"/>` +
-    `<text x="${n2(cx)}" y="${n2(y + size * 1.08)}" font-size="${n2(size)}" text-anchor="middle" font-weight="700" fill="${fg}">${xml(s)}</text>`
+  const fs = inG && n2(size) === '4.2' ? '' : ` font-size="${n2(size)}"`
+  return `<rect x="${n2(cx - w / 2)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="${n2(size * 0.3)}" fill="${bg}" stroke="${edge}"${inG ? '' : ' stroke-width="0.35"'}/>` +
+    `<text x="${n2(cx)}" y="${n2(y + size * 1.08)}"${fs}${inG ? '' : ' text-anchor="middle" font-weight="700"'} fill="${fg}">${xml(s)}</text>`
 }
 
 const TPLATE: Record<string, [string, string, string]> = { ok: ['#fff6e6', '#d5b895', 'ui_icon_pencil'], wait: ['#ffe0b8', '#c9783e', 'ui_icon_alarm'], warn: ['#fff0ec', '#b13e53', 'ui_icon_warn'], ho: ['#f5e4b4', '#8a6410', 'ui_icon_hourglass'] }
 /**
- * 美術 A #1（2026-11-25）：兩行桌牌——第一行「桌名（N人）」、第二行狀態（缺主管、交接中、開會中、幾人工作中）；
+ * 美術 A #1（2026-11-25）：兩行桌牌——第一行「桌名（N人）」、第二行狀態（缺主管、交接中、幾人工作中）；
  * 放不下先縮字（最小 70%），還不行才用省略號。回 { svg, w, h }
  */
 const PLATE_FS = 4.2 * 0.9 // 桌牌字（格）：名牌 FS 的 0.9
@@ -259,7 +313,7 @@ export function plateLines(name: string, count: string, size = PLATE_FS, maxW = 
   return { lines: [ch.slice(0, k).join(''), rest + count], z }
 }
 /**
- * 美術 A #1（2026-11-25）：桌牌——上面「桌名（N人）」（必要時兩行）、下面一行狀態（缺主管、交接中、開會中、幾人工作中）；
+ * 美術 A #1（2026-11-25）：桌牌——上面「桌名（N人）」（必要時兩行）、下面一行狀態（缺主管、交接中、幾人工作中）；
  * 狀態放不下先縮字（最小 72%），最後才用省略號。回 { svg, w, h }
  */
 function tablePlate2(name: string, count: string, line2: string, kind: string, cx: number, y: number, size: number, maxW: number): { svg: string; w: number; h: number } {
@@ -298,10 +352,13 @@ export type V2MenuHit = { x: number; y: number; w: number; h: number }
 export function v2PanelSvg(people: V2Person[], tables: V2Table[], o: V2Opts): { svg: string; w: number; h: number; hits: V2Hit[]; menuHits?: V2MenuHit[] } {
   // 美術 A 審查 ②：超過 Desktop 的 Svg 上限（SVG_MAX）時，register.tsx 會整個退回舊的 2dPig 畫面。先分級省略非必要的東西、維持 v2：
   // 1＝不畫不能點的裝飾（休息角、盆栽、邊櫃這類）；2＝再拿掉紙飛機、頭上信封。都超過才照舊回最後一版（交給 register.tsx 退回）
+  // 0.64.2：門檻改成上限的九成（LITE_AT，留一成餘裕），再加第 3 級＝打字、閃圈不動（STILL）。A＋B＋C 縮減後，平常規模（30 人）不會啟動任何一級
   let r = v2PanelSvgAt(people, tables, o, 0)
-  for (let lite = 1; lite <= 2 && r.svg.length > SVG_MAX; lite++) r = v2PanelSvgAt(people, tables, o, lite)
+  for (let lite = 1; lite <= 3 && r.svg.length > LITE_AT; lite++) r = v2PanelSvgAt(people, tables, o, lite)
   return r
 }
+/** 測試用：指定省略級數畫（0.64.2） */
+export const _v2PanelSvgAt = (people: V2Person[], tables: V2Table[], o: V2Opts, lite: number) => v2PanelSvgAt(people, tables, o, lite)
 function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: number): { svg: string; w: number; h: number; hits: V2Hit[]; menuHits?: V2MenuHit[] } {
   const offIdx = people.map(p => /^o(\d+)$/.exec(p.seat ?? '')).filter((m): m is RegExpExecArray => !!m).map(m => +m[1])
   const officeNeed = Math.max(offIdx.length ? Math.max(...offIdx) + 1 : 0, offIdx.length + 1, 2)
@@ -309,14 +366,17 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
   // 撐滿面板高：不夠高就把地板拉長（家具在最底下）
   if (o.pxHeight) { const minH = o.pxHeight * P.w / o.pxWidth; if (P.h < minH) P.h = Math.ceil(minH) }
   const W = P.w, H = P.h
-  const bySeat = new Map<string, V2Person>()
-  for (const p of people) if (p.seat) bySeat.set(p.seat, p)
+  const seated = new Map<string, V2Person>()
+  for (const p of people) if (p.seat) seated.set(p.seat, p)
   const geo = new Map<string, Seat>()
-  for (const k of bySeat.keys()) { const s = seatXY(P, k); if (s) geo.set(k, s) }
+  for (const k of seated.keys()) { const s = seatXY(P, k); if (s) geo.set(k, s) }
+  // 0.65.10（顧問 Codex 補充裁示第 2 點）：同一排由左往右畫，跟手機 scene.js 同一個順序（超出欄寬的部分被右邊的人蓋住）
+  const bySeat = new Map([...seated].sort((a, b) => (geo.get(a[0])?.cx ?? 0) - (geo.get(b[0])?.cx ?? 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
   const f = o.frame
   const spc = (p: V2Person) => p.species ?? (p.kind === 'codex' ? 'chatgpt' : p.kind === 'agy' ? 'gemini' : 'claude')
   const out: string[] = []
   const defs: string[] = []
+  SYMS = new Map(); STILL = lite >= 3; ANIM = false
 
   // 地板、牆
   const ft = sp('floor_tile'), wt = sp('wall_tile')
@@ -337,7 +397,8 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
   // 桌子底圖
   for (const t of P.tables) out.push(sprite(t.art.name, t.x, t.y, t.w, t.h))
   for (const d of P.desks) if (d.art) out.push(sprite(d.art.name, d.x, d.y, d.w, d.h))
-  // 遠側椅子：有獨立椅子圖（桌子底圖已拿掉遠側椅子）就每個遠側座位都畫，主管坐的換正面高背椅；沒有就照舊只在主管背後疊主管椅
+  // 遠側椅子：獨立椅子圖（桌子底圖已拿掉遠側椅子）每個遠側座位都畫，主管坐的換正面高背椅。
+  // 0.65.2：素材表裡沒有 far_chair 時遠側不畫椅子（舊的 boss_chair 退路拿掉了，素材也刪了）
   const bossFront = !!sp('far_chair') && !!sp('boss_chair_front')
   if (sp('far_chair')) {
     const farKeys = [...P.tables.flatMap(t => Array.from({ length: t.size / 2 }, (_, c) => `t${t.id}.${c * 2}`)), ...P.desks.flatMap(d => [`o${d.d * 2}`, `o${d.d * 2 + 1}`])]
@@ -346,22 +407,20 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
       const boss = bySeat.get(k)?.role === 'manager' && sp('boss_chair_front')
       out.push(sprite(boss ? 'boss_chair_front' : 'far_chair', s.chair.x, s.chair.y, s.chair.w, s.chair.h))
     }
-  } else for (const [k, p] of bySeat) { const s = geo.get(k); if (s?.far && s.boss && p.role === 'manager') out.push(sprite('boss_chair', s.boss.x, s.boss.y, s.boss.w, s.boss.h)) }
+  }
   const lift = (s: Seat, p: V2Person) => (bossFront && s.far && s.chair && p.role === 'manager' ? BOSS_LIFT : 0)
   // 遠側坐著的人（面向下）
   for (const [k, p] of bySeat) {
     const s = geo.get(k); if (!s?.far) continue
-    out.push(...person(spc(p), 'down', p.mode === 'typing', s))
+    out.push(...person(spc(p), 'down', animates(p.mode), s))
   }
   // 桌面前景（桌面＋遠側筆電）
   for (const t of P.tables) out.push(sprite(t.art.name + '_over', t.x, t.y, t.w, t.h))
   for (const d of P.desks) if (d.art) out.push(sprite(d.art.name + '_over', d.x, d.y, d.w, d.h))
-  // 遠側背蓋上的小燈、近側螢幕依狀態上色
+  // 0.65.10：新桌圖沒有電腦——遠側背蓋小燈、近側螢幕上色拿掉（空桌不畫色塊；狀態改由狀態燈表示）。遠側桌面層、Gemini 投影畫在 _over 上面（第 11 點第 5 層）
   for (const [k, p] of bySeat) {
-    const s = geo.get(k); if (!s) continue
-    if (s.far) { out.push(`<circle cx="${n2(s.lid[2] - 1.6)}" cy="${n2(s.lid[1] + 1.6)}" r="0.55" fill="${p.mode === 'idle' ? '#e8b840' : '#4ade80'}"/>`); continue }
-    const r = s.scr!
-    out.push(`<rect x="${n2(r[0] + 0.3)}" y="${n2(r[1] + 0.3)}" width="${n2(r[2] - r[0] - 0.6)}" height="${n2(r[3] - r[1] - 0.6)}" fill="${SCREEN[p.mode] ?? SCREEN.idle}" opacity="0.85"/>`)
+    const s = geo.get(k); if (!s?.far || !hasWork(spc(p))) continue
+    out.push(...workAnim(spc(p), 'down', animates(p.mode), '_desk', s), ...workAnim(spc(p), 'down', animates(p.mode), '_holo', s), workLight(spc(p), 'down', p.mode, s))
   }
   // 近側坐著的人（背影）：舊規格畫到椅座就剪掉；新規格不剪，椅腳之間的裙擺、鞋交給椅背圖層遮
   let clip = 0
@@ -369,8 +428,10 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
     const s = geo.get(k); if (!s || s.far) continue
     let extra = ''
     if (s.clipY != null && !isNew(spc(p))) { const id = `c${clip++}`; defs.push(`<clipPath id="${id}"><rect x="0" y="0" width="${n2(W)}" height="${n2(s.clipY)}"/></clipPath>`); extra = ` clip-path="url(#${id})"` }
+    // 0.65.10 近側鞋底遮罩：工作圖剪到椅背圖的下緣（back.y＋back.h），跟手機 scene.js 同一個範圍
+    else if (hasWork(spc(p)) && s.back) { const id = `c${clip++}`; defs.push(`<clipPath id="${id}"><rect x="0" y="0" width="${n2(W)}" height="${n2(s.back.y + s.back.h)}"/></clipPath>`); extra = ` clip-path="url(#${id})"` }
     // 巢狀 svg 的 clip-path 用的是它自己的座標，包一層 <g> 才是場景座標
-    const body = person(spc(p), 'up', p.mode === 'typing', s).join('')
+    const body = person(spc(p), 'up', animates(p.mode), s).join('') + (hasWork(spc(p)) ? workLight(spc(p), 'up', p.mode, s) : '')
     out.push(extra ? `<g${extra}>${body}</g>` : body)
   }
   // 近側椅子背面（每個近側座位都有，空位也畫）＋有人坐就貼他那家 AI 的標誌
@@ -385,6 +446,12 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
     const ic = ICON[p.mode], s = geo.get(k); if (!ic || !s) continue
     const z = p.mode === 'waiting' ? 10 : 7.5
     out.push(sprite(ic, s.cx + 5, s.far ? s.top : s.top - 4, z, z))
+  }
+  // 點人（0.64.0）：每個坐著的人一塊命中範圍（從頭頂到座位底，寬取高的六成），register.tsx 疊透明按鈕開狀態卡
+  for (const [k, p] of bySeat) {
+    const s = geo.get(k); if (!s) continue
+    const h = Math.max(8, s.bottom - s.top), w = h * 0.6
+    hits.push({ what: 'person', id: p.id, x: s.cx - w / 2, y: s.top - (s.far ? 0 : 4), w, h })
   }
   // 夜間：跟原本的面板同一個暗幕顏色（#050a1e），淡一點，v2 的圖比較細
   if (o.night) out.push(`<rect width="${n2(W)}" height="${n2(H)}" fill="#050a1e" opacity="0.4"/>`)
@@ -417,40 +484,32 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
     // 字：「桌名・狀態」，放不下先縮桌名、狀態留著；跟手機 scene.js 的桌牌同一套
     const kind = t.noBoss ? 'warn' : t.handover ? 'ho' : t.waiting ? 'wait' : t.blocked ? 'warn' : 'ok'
     // 美術 A #1：第一行「桌名（N人）」（不再拼主管名），第二行狀態；跟手機 scene.js 的桌牌同一套
-    const st2 = t.noBoss ? '缺主管' : t.handover ? '主管交接中' : t.meeting ? `開會中：${t.meeting}` : t.grouped ? `已成組・${t.status ?? ''}` : t.status ?? ''
+    const st2 = t.noBoss ? '缺主管' : t.handover ? '主管交接中' : t.grouped ? `已成組・${t.status ?? ''}` : t.status ?? ''
     const tp = tablePlate2(t.name, `（${t.size}人）`, st2, kind, t.x + t.w / 2, t.y + t.h + SIGN_DY, fs, maxW)
     out.push(tp.svg)
     // 點桌牌＝看這桌的聊天室（第 12 項）
     hits.push({ what: 'table', table: t.id, x: t.x + t.w / 2 - tp.w / 2, y: t.y + t.h + SIGN_DY, w: tp.w, h: tp.h })
   }
-  // 整桌開會（第 9 項）：參與的人頭上冒對話泡泡
-  for (const [k, p] of bySeat) {
-    if (!p.meeting) continue
-    const s = geo.get(k); if (!s) continue
-    // 主管高背椅比較寬：泡泡往左移到椅背外面（跟 scene.js 一樣）
-    const bl = lift(s, p) && s.chair ? s.chair.x + s.chair.w * (V2_INK_LEFT.boss_chair_front ?? 27) / 352 - 10.5 : Infinity
-    const x = Math.min(s.cx - 14, bl), y = (s.far ? s.top : s.top - 4) - 1 - lift(s, p), w = 10, h = 6.5
-    out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${w}" height="${h}" rx="1.6" fill="#ffffff" stroke="#566c86" stroke-width="0.4"/><path d="M${n2(x + w - 3)} ${n2(y + h)} L${n2(x + w - 0.5)} ${n2(y + h + 2)} L${n2(x + w - 1.2)} ${n2(y + h)} Z" fill="#ffffff" stroke="#566c86" stroke-width="0.4"/>` +
-      [0, 1, 2].map(i => `<circle cx="${n2(x + 2.5 + i * 2.5)}" cy="${n2(y + h / 2)}" r="0.7" fill="${(f + i) % 3 === 0 ? '#29366f' : '#9aa8bd'}"/>`).join(''))
-  }
+  out.push(PLATE_G)
   for (const [k, p] of bySeat) {
     const s = geo.get(k); if (!s) continue
     const boss = p.role === 'manager', wait = p.mode === 'waiting', err = p.mode === 'blocked'
     const bg = wait ? '#ff9a3c' : err ? '#b13e53' : boss ? '#e8bb3a' : '#fff6e6e6'
     const fg = wait || err ? '#ffffff' : '#3b2412'
     const ty = s.far ? s.top - 6.5 - lift(s, p) : s.gy + s.H + 0.5
-    out.push(plateLabel((boss ? '★' : '') + p.plate, s.cx, ty, FS, bg, fg, boss ? '#8a6410' : wait ? '#b85a10' : err ? '#7a1f30' : '#b98250', 36))
+    out.push(plateLabel((boss ? '★' : '') + p.plate, s.cx, ty, FS, bg, fg, boss ? '#8a6410' : wait ? '#b85a10' : err ? '#7a1f30' : '#b98250', 36, true))
     if (wait) {
       const cy = (s.far ? s.top : s.top - 4) + 5
-      out.push(`<circle cx="${n2(s.cx + 10)}" cy="${n2(cy)}" r="5" fill="none" stroke="#ff9a3c" stroke-width="1.2"><animate attributeName="r" values="4;8" dur="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.95;0" dur="1.2s" repeatCount="indefinite"/></circle>`)
+      out.push(`<circle cx="${n2(s.cx + 10)}" cy="${n2(cy)}" r="5" fill="none" stroke="#ff9a3c" stroke-width="1.2"${STILL ? '' : ((ANIM = true), ' class="w"')}/>`)
     }
   }
-  const head = `<defs><image id="V" width="${V2_SHEET_W}" height="${V2_SHEET_H}" href="data:image/png;base64,${V2_SHEET_PNG}" style="image-rendering:pixelated"/>${defs.join('')}</defs>`
+  out.push('</g>')
   // 比面板高（人多、面板矮）：整張縮小到放得進面板高，左右補牆色邊（2026-11-23，原本辦公區會被切掉）；點擊區跟著往右移
   const VW = o.pxHeight && H * o.pxWidth / o.pxHeight > W + 0.5 ? H * o.pxWidth / o.pxHeight : W
   const ox = VW > W ? (VW - W) / 2 : 0
   if (ox) for (const h of hits) h.x += ox
   const m = o.menu ? menuSvg(o.menu, o.pxWidth / VW, VW, H) : undefined
+  const head = `${ANIM ? ANIM_CSS : ''}<defs><image id="V" width="${V2_SHEET_W}" height="${V2_SHEET_H}" href="data:image/png;base64,${V2_SHEET_PNG}" style="image-rendering:pixelated"/>${symbolDefs()}${defs.join('')}</defs>`
   if (ox) {
     return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n2(VW)} ${n2(H)}" width="${Math.round(o.pxWidth)}" height="${Math.round(o.pxHeight!)}" font-family="${FONT}">${head}<rect width="${n2(VW)}" height="${n2(H)}" fill="#6e4326"/><g transform="translate(${n2(ox)} 0)">${out.join('')}</g>${m?.svg ?? ''}</svg>`, w: VW, h: H, hits, menuHits: m?.hits }
   }

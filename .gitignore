@@ -2,7 +2,7 @@ __pycache__/
 tsconfig.json
 team-window/team*.json
 !team-window/team.example.json
-.hire-*
+.hire-*.json
 shots/
 .old/
 art-inbox/
@@ -10,3 +10,4 @@ art-inbox/
 local-key
 access-log.jsonl
 .DS_Store
+.hire-*

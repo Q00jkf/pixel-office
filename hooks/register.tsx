@@ -2,12 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Coworker, CustomButton, ErrandKind, OfficeMode, Pet, Role } from '../types'
-import { GEOM, MIN_ROWS, isAttendee, isDeptLead, NOTICE_FRAMES, PLANE_FRAMES, SVG_MAX, TREAT_FRAMES, assignSeats, corridorRoute, queueSpot, raidFrames, raidPath, drawScene, encode, errandRoute, plateName, isCommandName, shortCode, shownName, route, desktopRows, sceneRows, sceneWidth, setSpread, rejoin, walkerPos } from './scene'
+import { GEOM, MIN_ROWS, isDeptLead, NOTICE_FRAMES, PLANE_FRAMES, SVG_MAX, TREAT_FRAMES, assignSeats, corridorRoute, queueSpot, raidFrames, raidPath, drawScene, encode, errandRoute, plateName, isCommandName, shortCode, shownName, route, desktopRows, sceneRows, sceneWidth, setSpread, rejoin, walkerPos } from './scene'
 import type { CatRaid, Notice, Placement, Plane, SceneOptions, Seat, Walker } from './scene'
 import { STALE_MS, parseStatus } from './status'
 import { cellAt, drawVector, menuPlace, sameNameNumbers, vectorSvg, type Furniture, type Hit, type Rect } from './vector'
 import { CHAT_KEEP_MS, CHAT_TEXT_MAX, PART_ZH, TASK_KEEP_MS, parseTask, type PartState, type TaskDef, type TaskPart, assign, atTable, chatDir, chatFile, chatTables, chinesePlates, firstLine, needsBoss, parseChat, parseStore, species, tablesOut, type ChatEntry } from './officeV2'
 import { v2PanelSvg, type V2MenuHit, type V2Opts } from './v2panel'
+import { autoExcluded } from './autoRules'
+import { verWarn } from './pluginVer'
+import { AGY_OFF_NOTE, AGY_PY_GONE, agyAutoBanner, plateShown, autoBanner, autoOnFor, changeText, newChanges, LINK0, cardLines, chatBudget, tableInfo, fresh as srvFresh, fromState, keyOf, linkAfter, linkBadge, mayCall, mergeChat, panelTarget, urlOf, type ChatItem, type Link, type PanelState, type PanelTarget, type StatePerson, type TableMember } from './serverClient'
 import { hrSessionStart, hrTurnDone, registerHr, reloadIfIdle, setBusyOf } from './hr'
 import { reloadRefused, shouldReload, type ReloadTry } from './selfreload'
 import { APPROVE_LOG_PY, PHONE_LIVE_PY, WAITER_PY } from './waiter'
@@ -37,9 +40,6 @@ let walkers: Walker[] = []
 let nightMode = false
 let pet: Pet = 'cat'
 let approveOn = false // 審核端開關（/office approve on|off，存 $.store；預設關，jacky 2026-10-26 裁示）
-let meeting = false // 開會中（~/.claude/pixel-office/meeting.json 的 until 之前）
-let attendees: string[] = [] // 開會的參與者（meeting.json 的 participants）；空的就是主管的 peer
-let meetingTopic = ''
 let svgOpen = false // Desktop 等用 Svg 畫的面板開著時，計時器要定期請它重畫
 let rasterOpen = false // 終端 Raster 面板開著時才 blit；width／rows 是兩種介面共用的版面，不再拿來當開關
 let treatFrame: number | undefined
@@ -68,7 +68,7 @@ const sceneOpts = (): SceneOptions => {
     catOffset += raidEnd - raid.start
     raid = undefined
   }
-  return { night: nightMode, treatFrame, catOffset, planes, notices, raid, pet, meeting, attendees, queue: queueOrder() }
+  return { night: nightMode, treatFrame, catOffset, planes, notices, raid, pet, queue: queueOrder() }
 }
 
 // 餵貓（寶寶是餵奶）：把上一次吃飯停下的時間併進位移，再開始新的一次
@@ -119,7 +119,7 @@ function releaseCat(name?: string): string {
 // 角色變了（員工↔主管）就排一段走路動畫：從舊座位沿走道走到新座位
 function trackMoves(list: Coworker[]) {
   if (width === 0 || rows === 0) return
-  const now = assignSeats(list, width, rows, lastPlaced ?? undefined, meeting, attendees)
+  const now = assignSeats(list, width, rows, lastPlaced ?? undefined)
   if (lastPlaced) {
     for (const [id, pl] of now) {
       const old = lastPlaced.get(id)
@@ -233,10 +233,10 @@ export function parseButtons(raw: unknown): CustomButton[] {
 
 // ---------- 點家具：小選單，選一項就把 prompt 送進按的這個 session（跟個人按鈕同一套 runButton） ----------
 
-export const FURNITURE = ['printer', 'cabinet', 'mailbox', 'calendar', 'vending', 'clock', 'meeting'] as const satisfies readonly Furniture[]
+export const FURNITURE = ['printer', 'cabinet', 'mailbox', 'calendar', 'vending', 'clock'] as const satisfies readonly Furniture[] // 會議桌拿掉（開會拿掉，2026-11-27）：buttons.json 寫 object: meeting 的會被略過
 const MAX_MENU = 6
 /** Desktop 選單標題用的家具名 */
-export const FURNITURE_NAMES: Record<Furniture, string> = { printer: 'Printer', cabinet: 'Cabinet', mailbox: 'Mailbox', calendar: 'Calendar', vending: 'Vending', clock: 'Clock', meeting: 'Meeting table' }
+export const FURNITURE_NAMES: Record<Furniture, string> = { printer: 'Printer', cabinet: 'Cabinet', mailbox: 'Mailbox', calendar: 'Calendar', vending: 'Vending', clock: 'Clock' }
 // 素材色盤（vector.ts 的 SW）：white 底、金框、ink 字。Desktop 按鈕字一律用原生深色、不吃 Text color（jacky 2026-10-27 實機：深底上看不見），所以底只能用淺色
 const MENU_BG = '#f4f4f4'
 const MENU_EDGE = '#c9a227'
@@ -272,7 +272,6 @@ export const MENUS: Record<Furniture, { label: string; prompt: string }[]> = {
     { label: 'Start day', prompt: '/llm-wiki:wiki-day 開工' },
     { label: 'End day', prompt: '/llm-wiki:wiki-day 收工' },
   ],
-  meeting: [{ label: 'Meeting', prompt: '/pixel-office:team start a meeting' }],
 }
 
 /** 某件家具的選單：使用者在 buttons.json 有寫這件家具就整份用他的，沒有就用預設 */
@@ -304,7 +303,7 @@ let corgiFed: number | undefined
 let lastHits: Hit[] = []
 /** 選單美術第三批 P1：v2 面板的家具選單畫在 SVG 裡，這裡記每顆按鈕的位置（SVG 單位；最後一顆是取消），overlay 疊透明按鈕 */
 let lastMenuHits: V2MenuHit[] = []
-const FURNITURE_ZH: Record<Furniture, string> = { printer: '影印機', cabinet: '書櫃', mailbox: '郵筒', calendar: '月曆', vending: '販賣機', clock: '時鐘', meeting: '會議桌' }
+const FURNITURE_ZH: Record<Furniture, string> = { printer: '影印機', cabinet: '書櫃', mailbox: '郵筒', calendar: '月曆', vending: '販賣機', clock: '時鐘' }
 let lastFixed: Rect[] = []
 let petNote: { text: string; until: number } | undefined // 終端機看不到 toast：點寵物的結果在按鈕列留一行，約 5 秒
 let petCell = '' // 終端機：寵物按鈕上次畫在哪一格；換格才重畫整個面板（Raster 平時只 blit）
@@ -342,7 +341,7 @@ export function reach(hit: Rect, hits: Rect[]): Rect {
  * 終端機：中心一個淡色符號 —— Raster 上的按鈕字會蓋掉底下的格子，鋪滿就把寵物和家具擦掉了
  */
 function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surface: 'terminal' | 'desktop', mine: CustomButton[], sceneW: number, k: number) {
-  const { Box, Button, Text } = els
+  const { Box, Button, Text, Markdown, Input, Select } = els
   const toggle = (what: Furniture) => () => {
     openMenu = openMenu === what ? null : what
     menuOpenedAt = openMenu ? Date.now() : 0
@@ -360,8 +359,35 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
       const cols = Math.max(1, b.left - a.left)
       const press = () => {
         openMenu = null
+        // 0.65.2：伺服器開著 → 開 🪑 桌子 pane；沒開（或金鑰讀不到）→ 照舊只開聊天室浮層，並提示要開伺服器才能改桌子
+        const t = srvFresh(srvState, renderNow || Date.now()) ? srvState!.tables.find(x => x.id === hit.table) : undefined
+        if (t) { void openTablePane($, t.id, t.name); return }
         if (tableChat?.id === hit.table) tableChat = null
-        else void loadTableChat($, hit.table!).then(() => $.ui.invalidate('ui.render'))
+        else void loadTableChat($, hit.table!).then(() => { if (tableChat) tableChat.notes = [...(tableChat.notes ?? []), TABLE_NEED_SERVER]; $.ui.invalidate('ui.render') })
+        $.ui.invalidate('ui.render')
+      }
+      return (
+        <Box key={`at-${id}`} position="absolute" top={a.top} left={a.left} flexDirection="column">
+          {Array.from({ length: Math.max(1, b.top - a.top + 1) }, (_, r) => (
+            <Button key={r === 0 ? id : `${id}-r${r}`} plain label={(showHits ? '▒' : BLANK).repeat(cols)} onPress={press} />
+          ))}
+        </Box>
+      )
+    }
+    if ((hit as { what: string }).what === 'person') {
+      // 點人（0.64.0）：開這個人的狀態卡，再點一次關；同時只開一個浮層（家具選單、桌子聊天室收起來）
+      const pid = (hit as { id?: string }).id ?? ''
+      const id = `person-${pid.slice(0, 12)}`
+      const z = reach(hit, hits)
+      const a = cellAt(z.x, z.y, surface, k)
+      const b = cellAt(z.x + z.w, z.y + z.h, surface, k)
+      const cols = Math.max(1, b.left - a.left)
+      const press = () => {
+        openMenu = null
+        tableChat = null
+        openCard = openCard === pid ? null : pid
+        if (sendNote?.id !== openCard) sendNote = undefined
+        cardInputKey += 1
         $.ui.invalidate('ui.render')
       }
       return (
@@ -445,6 +471,150 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
           <Button key="tchat-close" label="Close" onPress={close}>
             <Text color={MENU_DIM}>關閉</Text>
           </Button>
+        </Box>,
+      )
+    }
+  }
+
+  // 狀態卡（0.64.0）：狀態、最後說的話、傳話、⏸ 打斷、💬 完整對話；卡在允許只給提示＋唯讀選項（電腦面板按允許排 0.64.1）
+  if (openCard && surface === 'desktop') {
+    const hit = hits.find(h => (h as { what: string }).what === 'person' && (h as { id?: string }).id === openCard)
+    const now = renderNow
+    const live = srvFresh(srvState, now)
+    const sp: StatePerson | undefined = live ? srvState!.people.find(x => x.id === openCard) : panelTgt?.test ? undefined : (() => { // 測試模式不拿真資料
+      const c = everyone().find(x => x.id === openCard)
+      return c ? { id: c.id, plate: c.name, title: c.title, mode: c.mode, tool: c.tool || undefined, since: c.since, approval: c.approval?.tool } : undefined
+    })()
+    if (!hit || !sp) openCard = null
+    else {
+      const c = cardLines(sp, now)
+      const close = () => { openCard = null; $.ui.invalidate('ui.render') }
+      // 卡片放在那個人的右邊；右邊放不下就放左邊，不蓋住被點的人（真面板驗收第 2 項：卡片蓋住辦公區的人）
+      const CARD_COLS = 44
+      const right = cellAt(sceneW, 0, surface, k).left
+      const pr = cellAt(hit.x + hit.w + 2, Math.max(0, hit.y - 4), surface, k), pl = cellAt(hit.x - 2, 0, surface, k)
+      const at = { top: pr.top, left: pr.left + CARD_COLS <= right ? pr.left : Math.max(0, pl.left - CARD_COLS) }
+      const pid = sp.id
+      const canKey = live && sp.caps?.key !== false
+      const stuckOf = live ? srvState!.stuck.find(x => x.id === pid)?.options ?? [] : []
+      const permOpts = (sp.kind === 'codex' ? srvState?.codexPerms : srvState?.perms)?.map(o => ({ value: o.v, label: o.name })) ?? []
+      const autoOn = autoOnFor(srvState, pid)
+      out.push(
+        <Box key="pcard" position="absolute" top={at.top} left={at.left} width={CARD_COLS - 2} flexDirection="column" backgroundColor={MENU_BG} borderStyle="round" borderColor={MENU_EDGE} paddingX={1}>
+          <Text key="pcard-head" bold color={MENU_TEXT}>{c.head}</Text>
+          <Text key="pcard-status" color={MENU_DIM}>{c.status}</Text>
+          {c.stuck ? <Text key="pcard-stuck" color="red">{c.stuck.text}</Text> : null}
+          {c.notes.map((t, i) => <Text key={`pcard-agy-${i}`} color={t.startsWith('🔴') ? 'red' : MENU_DIM} wrap="wrap">{t}</Text>)}
+          {/* 0.64.1：卡在確認畫面（tmux）→ 畫面上的選項；卡在允許卡（Claude 送單、Codex）→ 允許／拒絕。都先跳確認卡 */}
+          {stuckOf.length ? (
+            <Box key="pcard-stuckopts" flexDirection="column">
+              {stuckOf.map((o, i) => <Button key={`pcard-so-${i}`} label={o.label} onPress={() => { ask(pid, `替 ${sp.plate} 選：${o.label}`, () => panelAct($, '/stuck', { id: pid, opt: o.id, label: o.label })); $.ui.invalidate('ui.render') }} />)}
+            </Box>
+          ) : live && sp.approvalInfo?.nonce && sp.approvalInfo.options?.length ? (
+            <Box key="pcard-apopts" flexDirection="row">
+              {sp.approvalInfo.options.map((o, i) => <Button key={`pcard-ap-${i}`} label={o.label} onPress={() => { ask(pid, `替 ${sp.plate} ${o.label}（${sp.approvalInfo?.tool ?? ''}）`, () => panelAct($, '/approve', { id: pid, key: o.key, nonce: sp.approvalInfo!.nonce })); $.ui.invalidate('ui.render') }} />)}
+            </Box>
+          ) : c.stuck && c.stuck.options.length ? <Text key="pcard-opts" color={MENU_DIM}>{`選項：${c.stuck.options.join('／')}（請到那個視窗或手機上按）`}</Text> : null}
+          {c.reply ? <Text key="pcard-replyh" color={MENU_DIM}>最後說的話</Text> : null}
+          {c.reply ? (Markdown ? <Markdown key="pcard-reply" text={c.reply} /> : <Text key="pcard-reply" color={MENU_TEXT}>{c.reply}</Text>) : null}
+          {live && Input ? (
+            <Input key={`pcard-input-${cardInputKey}`} placeholder={`傳話給 ${sp.plate}`} submitLabel="送出" rows={2} onSubmit={async (v: string) => {
+              if (cardSending) return
+              cardSending = true
+              try { if (await sendTo($, pid, v)) { cardInputKey += 1; $.ui.invalidate('ui.render') } } finally { cardSending = false }
+            }} />
+          ) : <Text key="pcard-off" color={MENU_DIM}>{link.why ? `${link.why}：不能傳話` : '伺服器沒開：不能傳話'}</Text>}
+          {/* 重畫清單第 4 項（顧問裁示 1）：設定用手機同一套段落小標；電腦這版只重排現有的權限、自動允許（模型、人事、清空、解雇等人事室 pane 那版照同順序補） */}
+          {live ? <Text key="pcard-seth" bold color={MENU_TEXT}>⚙ 設定<Text color={MENU_DIM}>　智力與模式</Text></Text> : null}
+          {/* 智力與模式三欄（使用者 11/27 手繪，跟手機同一套）：模型｜投入｜模式。電腦這版只有模式能換（顧問裁示 1），模型、投入程度只標出目前的 */}
+          {live ? (() => {
+            const cx = sp.kind === 'codex'
+            const models = (cx ? srvState!.codexModels : srvState!.models)
+            const effs = [...(cx ? srvState!.codexEfforts : srvState!.efforts)].filter(e => !cx || !sp.efforts || sp.efforts.includes(e.v)).reverse() // 最高在上；Codex 只列這位支援的級數（跟手機 cfgOpts 一樣）
+            const w = (x?: string) => String(x ?? '').split(/[\s（(]/)[0].toLowerCase()
+            const curM = models.find(m => m.v === sp.model || m.name === sp.model) ?? (cx ? undefined : models.find(m => m.v === w(sp.model) || w(m.name) === w(sp.model)))
+            const order = (v: string) => (v === 'auto' ? 0 : v === 'default' ? 9 : 1)
+            const perms = permOpts.map((o, i) => ({ o, i })).sort((a, b) => order(a.o.value) - order(b.o.value) || a.i - b.i).map(x => x.o)
+            // pc-model-effort（顧問裁示）：能不能換照伺服器的 can；送出到回應之前三欄都不能按（cfgBusy，30 秒逾時解開）
+            const busy = !!cfgBusy && cfgBusy.pid === pid
+            const canPerm = !!sp.canPerm && perms.length > 0 && !busy
+            const canModel = !!sp.canModel && models.length > 0 && !busy
+            const canEffort = !!sp.canEffort && effs.length > 0 && !busy
+            const sw = [sp.switching && `模型切換中 → ${sp.switching}`, sp.effortSwitching && `投入程度切換中 → ${effs.find(e => e.v === sp.effortSwitching)?.name ?? sp.effortSwitching}`].filter(Boolean) as string[]
+            const whyNot = busy ? [] : [...new Set([!sp.canModel && (sp.whyModel ?? (sp.hasCan ? CFG_CANT : CFG_OLD)), !sp.canEffort && (sp.whyEffort ?? (sp.hasCan ? CFG_CANT : CFG_OLD))].filter(Boolean) as string[])]
+            const rowsN = Math.max(models.length, effs.length, perms.length, 1) // 三欄同高：最多格那欄的列數
+            if (!models.length && !effs.length && !perms.length) return null
+            return (
+              <Box key="pcard-cfg3" flexDirection="column">
+                {/* 使用者 11/27 回饋：模型名｜程度標籤固定兩欄（分隔線上下一直線、✓ 在最前、⚠ 在標籤後同一欄位）；投入窄、模型寬；三欄同高（格數少的欄平均拉開） */}
+                {sw.map((t, i) => <Text key={`pcard-c3-sw-${i}`} color={MENU_DIM}>{t}</Text>)}
+                <Box key="pcard-c3" flexDirection="row">
+                  <Box key="pcard-c3m" flexDirection="column" width={13}>
+                    <Text key="pcard-c3m-h" color={MENU_DIM}>模型</Text>
+                    <Box key="pcard-c3m-b" flexDirection="column" height={rowsN} justifyContent="space-between">
+                      {models.map(m => canModel && curM?.v !== m.v
+                        ? <Button key={`pcard-mv-${m.v}`} label={`  ${m.name}`} onPress={() => {
+                          ask(pid, `把 ${sp.plate} 的模型從 ${curM?.name ?? sp.model ?? '?'} 換成 ${m.name}`, () => cfgRun($, pid, 'model', '/model', { id: pid, model: m.v }), !cx && m.v === 'fable' ? '⚠ 最貴' : undefined)
+                          $.ui.invalidate('ui.render')
+                        }} />
+                        : <Text key={`pcard-m-${m.v}`} color={curM?.v === m.v ? MENU_TEXT : MENU_DIM} bold={curM?.v === m.v}>{`${curM?.v === m.v ? '✓ ' : '  '}${m.name}`}</Text>)}
+                    </Box>
+                  </Box>
+                  <Box key="pcard-c3t" flexDirection="column" width={9}>
+                    <Text key="pcard-c3t-h" color={MENU_DIM}>｜</Text>
+                    <Box key="pcard-c3t-b" flexDirection="column" height={rowsN} justifyContent="space-between">
+                      {models.map(m => <Text key={`pcard-t-${m.v}`} color={curM?.v === m.v ? MENU_TEXT : MENU_DIM}>{`｜${(!cx && MODEL_TIER[m.v]) || ''}${!cx && m.v === 'fable' ? '⚠' : ''}`}</Text>)}
+                    </Box>
+                  </Box>
+                  <Box key="pcard-c3e" flexDirection="column" width={7}>
+                    <Text key="pcard-c3e-h" color={MENU_DIM}>投入</Text>
+                    <Box key="pcard-c3e-b" flexDirection="column" height={rowsN} justifyContent="space-between">
+                      {effs.map(e => canEffort && sp.effort !== e.v
+                        ? <Button key={`pcard-ev-${e.v}`} label={`  ${e.name}`} onPress={() => {
+                          const from = effs.find(x => x.v === sp.effort)?.name ?? sp.effort ?? '?'
+                          ask(pid, `把 ${sp.plate} 的投入程度從 ${from} 換成 ${e.name}`, () => cfgRun($, pid, 'effort', '/effort', { id: pid, effort: e.v }))
+                          $.ui.invalidate('ui.render')
+                        }} />
+                        : <Text key={`pcard-e-${e.v}`} color={sp.effort === e.v ? MENU_TEXT : MENU_DIM} bold={sp.effort === e.v}>{`${sp.effort === e.v ? '✓ ' : '  '}${e.name}`}</Text>)}
+                    </Box>
+                  </Box>
+                  <Box key="pcard-c3p" flexDirection="column" width={11}>
+                    <Text key="pcard-c3p-h" color={MENU_DIM}>模式</Text>
+                    <Box key="pcard-c3p-b" flexDirection="column" height={rowsN} justifyContent="space-between">
+                      {perms.map(o => canPerm
+                        ? <Button key={`pcard-pv-${o.value}`} label={`${o.value === sp.perm ? '✓ ' : ''}${o.label}`} onPress={() => {
+                          if (o.value === sp.perm) return
+                          const from = permOpts.find(x => x.value === sp.perm)?.label ?? sp.perm ?? '?'
+                          ask(pid, `把 ${sp.plate} 的權限從 ${from} 換成 ${o.label}`, () => cfgRun($, pid, 'perm', '/perm', { id: pid, perm: o.value }))
+                          $.ui.invalidate('ui.render')
+                        }} />
+                        : <Text key={`pcard-pv-${o.value}`} color={o.value === sp.perm ? MENU_TEXT : MENU_DIM}>{`${o.value === sp.perm ? '✓ ' : '  '}${o.label}`}</Text>)}
+                    </Box>
+                  </Box>
+                </Box>
+                {busy ? <Text key="pcard-c3-busy" color="yellow">確認中…</Text> : null}
+                {whyNot.map((t, i) => <Text key={`pcard-c3-why-${i}`} color={MENU_DIM} wrap="wrap">{t}</Text>)}
+              </Box>
+            )
+          })() : null}
+          {live && sp.kind !== 'agy' ? <Text key="pcard-sec-auto" color={MENU_DIM}>自動允許（電腦版才有：他的權限詢問直接放行）</Text> : null}
+          {live && sp.kind !== 'agy' ? <Button key="pcard-auto" label={autoOn ? '⚡ 自動允許：開（按一下關掉）' : '⚡ 自動允許：關'} onPress={() => { ask(pid, autoOn ? `關掉 ${sp.plate} 的自動允許` : `打開 ${sp.plate} 的自動允許：他的權限詢問會直接放行`, () => panelAct($, '/auto-allow', { id: pid, on: !autoOn })); $.ui.invalidate('ui.render') }} /> : null}
+          {confirmAct && confirmAct.pid === pid && renderNow - confirmAct.at < 10_000 ? (
+            <Box key="pcard-confirm" flexDirection="column" borderStyle="round" borderColor="red" paddingX={1}>
+              <Text key="pcard-confirm-t" bold color="red">{`確認：${confirmAct.text}`}</Text>
+              {confirmAct.warn ? <Text key="pcard-confirm-warn" bold color="red">{confirmAct.warn}</Text> : null}
+              <Box key="pcard-confirm-b" flexDirection="row">
+                <Button key="pcard-confirm-ok" label="確定" onPress={() => { const a = confirmAct; confirmAct = undefined; $.ui.invalidate('ui.render'); if (a) void a.run() }} />
+                <Button key="pcard-confirm-no" label="取消" onPress={() => { confirmAct = undefined; $.ui.invalidate('ui.render') }} />
+              </Box>
+            </Box>
+          ) : null}
+          {sendNote && sendNote.id === pid ? <Text key="pcard-note" color={sendNote.ok ? 'green' : 'red'}>{sendNote.text}</Text> : null}
+          <Box key="pcard-act" flexDirection="row">
+            {canKey ? <Button key="pcard-esc" label="⏸ 打斷" onPress={() => void interrupt($, pid)} /> : null}
+            {live ? <Button key="pcard-chat" label="💬 完整對話" onPress={() => { openCard = null; void openChat($, { id: pid, plate: sp.plate }) }} /> : null}
+            <Button key="pcard-close" label="關閉" onPress={close} />
+          </Box>
         </Box>,
       )
     }
@@ -699,29 +869,19 @@ export function collabSkeleton(manager: string, upper: string | undefined, at: s
 // ---------- v2 辦公室（2026-11-22）：Desktop 面板跟手機版同一套版面與座位 ----------
 // 座位表 office-<port>.json 由手機版伺服器（remote/server.ts）寫，這裡只讀（3 秒讀一次）：手機上拖人、改協作桌，面板跟著變。
 // 沒開手機版伺服器時沒有這個檔：在記憶體裡照同一套規則排（團隊同桌、其餘坐辦公區），不寫檔
-let v2Cache: { at: number; text?: string; port: number; base: string; handing?: number[]; meets?: { table: number; topic: string; ids: string[] }[] } = { at: -1e9, port: 8767, base: '' }
+let v2Cache: { at: number; text?: string; port: number; base: string; handing?: number[] } = { at: -1e9, port: 8767, base: '' }
 async function v2Seating($: EngineInterface, shown: Coworker[]) {
   const now = await $.clock.now()
   if (now - v2Cache.at > 3000) {
     const base = (await sharedDir($)).replace(/\/sessions$/, '')
     let port = 8767
     try { port = Number(JSON.parse(String(await $.fs.read(`${base}/remote.json`))).port) || 8767 } catch {}
-    v2Cache = { at: now, text: await $.fs.read(`${base}/office-${port}.json`).then(String).catch(() => undefined), port, base, handing: handingTables(await $.fs.read(`${base}/handovers-${port}.json`).then(String).catch(() => undefined)), meets: tableMeetings(await $.fs.read(`${base}/meetings-${port}.json`).then(String).catch(() => undefined)) }
+    v2Cache = { at: now, text: await $.fs.read(`${base}/office-${port}.json`).then(String).catch(() => undefined), port, base, handing: handingTables(await $.fs.read(`${base}/handovers-${port}.json`).then(String).catch(() => undefined)) }
   }
   const S = parseStore(v2Cache.text)
   const list = v2List(shown)
   const { map } = assign(S, list, now)
   return { S, list, map, port: v2Cache.port, base: v2Cache.base }
-}
-
-/** 整桌開會中的桌（手機版伺服器 remote/meeting.ts 寫的 meetings-<port>.json）：面板桌牌「開會中」、參與的人頭上泡泡 */
-export function tableMeetings(text: string | undefined): { table: number; topic: string; ids: string[] }[] {
-  try {
-    const j = JSON.parse(String(text))
-    return (Array.isArray(j.meetings) ? j.meetings : []).filter((m: any) => m && m.state === 'on' && typeof m.table === 'number' && typeof m.topic === 'string').map((m: any) => ({ table: m.table, topic: m.topic, ids: Array.isArray(m.ids) ? m.ids.filter((x: unknown) => typeof x === 'string') : [] }))
-  } catch {
-    return []
-  }
 }
 
 /** 換主管交接中的桌（手機版伺服器 remote/handover.ts 寫的 handovers-<port>.json）：面板桌牌寫「交接中」 */
@@ -738,9 +898,9 @@ export function handingTables(text: string | undefined): number[] {
 async function logTableChat($: EngineInterface, to: string, text: string, now: number) {
   if (me.id === 'me' || me.oneshot || !text) return
   const all = everyone()
-  const { list, map, port, base } = await v2Seating($, all)
+  const { S, list, map, port, base } = await v2Seating($, all)
   const target = findRecipient(all, to)
-  const tables = chatTables(map, me.id, target?.id)
+  const tables = chatTables(map, me.id, target?.id, S.tables) // 分桌記到主桌的聊天室（0.65.15）
   if (!tables.length) return
   const plate = (id?: string) => list.find(p => p.id === id)?.plate
   const entry: ChatEntry = { at: now, from: { id: me.id, name: plate(me.id) ?? me.agent ?? me.name }, to: { ...(target ? { id: target.id } : {}), name: (target && plate(target.id)) ?? to.replace(/\s*\[[0-9a-f]+\]$/i, '') }, text: text.slice(0, CHAT_TEXT_MAX) }
@@ -766,12 +926,223 @@ export function notesLines(raw: unknown): string[] {
   return out
 }
 
+
+// ---------- 0.64.0 電腦面板＝本機伺服器的客戶端（設計稿 team-v2/電腦版-0.64.0-設計-2026-11-26.md） ----------
+// 伺服器開著：人和座位以 /state.json 為準、點人開狀態卡（傳話、打斷）、完整對話另開 pane；沒開或太舊：退回本機畫法＋右上角小標，不報錯。
+// 只有面板開著才拿 /state.json（2 秒一次），只有對話 pane 開著才拿 /chat.json、/live.json（2 秒一次），關了就停。
+// 別人的對話只畫在 UI 上：不進 $.ui.log、toast 全文、MCP 工具的輸出（顧問條件 3）
+const CHAT_PANE = 'po-chat'
+let link: Link = LINK0
+let panelTgt: (PanelTarget & { at: number }) | undefined
+let keyCache: { at: number; key?: string } = { at: -1e9 }
+let srvState: PanelState | undefined
+let stateBusy = false
+let lastTickAt = -1e9 // 上次拿 /state.json 的時間：計時器（2 秒）之外，重畫時也順便補拿，計時器沒跑時（例如剛重載）也會更新
+let lastChatAt = -1e9
+let renderNow = 0 // 這次重畫的時間（$.clock）：overlay 是同步的，狀態卡用它判斷名冊新不新，不用 Date.now()
+let openCard: string | null = null // 開著狀態卡的那個人（session id）
+let cardSending = false
+// 傳話、打斷的結果：除了 toast，也在卡片／對話 pane 裡留一行（真面板驗收第 3 項：toast 在桌面 app 上不一定看得到）
+let sendNote: { id: string; text: string; ok: boolean } | undefined
+// 0.64.1：按允許、選項、換權限、開關自動允許前先跳確認卡（防誤按，不是安全機制）；10 秒沒按自動收
+let confirmAct: { pid: string; text: string; at: number; run: () => Promise<void>; warn?: string } | undefined
+let recentOpen = false // 最近允許清單展開中
+let recentItems: { at: number; name: string; tool: string; text: string; via: string }[] = []
+let recentAt = 0
+let changeSeenAt = -1 // 自動允許的設定變更看到哪裡（-1＝還沒拿過名冊：第一次只記、不跳 toast）
+/** 按允許／選項／換權限／自動允許／告警「知道了」：打伺服器，結果留一行在卡片上＋toast */
+async function panelAct($: EngineInterface, path: string, body: Record<string, unknown>, okText?: string) {
+  const r = await srvCall($, 'POST', path, body, { link: false }) // 0.64.3：按鈕動作的結果不改全域連線狀態
+  const ok = !!r && r.status >= 200 && r.status < 300 && !!r.json?.ok
+  const t = (r?.status === 404 ? FEATURE_NOT_YET : ok && okText ? okText : String(r?.json?.text ?? r?.json?.error ?? link.why ?? '沒有回應')).slice(0, 60)
+  sendNote = { id: typeof body.id === 'string' ? body.id : '*', text: `${ok ? '✓' : '✗'} ${t}`, ok }
+  $.ui.toast(t)
+  $.ui.invalidate('ui.render')
+}
+// 同一時間只留一個待確認：跳卡片的確認卡時，小桌子選單的「再按一次確定」（改人數、刪除、升主管、設成一組）一起清掉；反過來見 clearCardConfirm（顧問裁示條件 2）
+const ask = (pid: string, text: string, run: () => Promise<void>, warn?: string) => {
+  confirmAct = { pid, text, at: renderNow, run, ...(warn ? { warn } : {}) }
+  if (tablePane) { tablePane.sizeSure = undefined; tablePane.delSure = false; tablePane.bossSure = undefined; tablePane.team = undefined }
+}
+const clearCardConfirm = () => { confirmAct = undefined }
+
+// ---------- pc-model-effort：電腦狀態卡換模型、投入程度、模式（顧問裁示 2026-11-27） ----------
+export const CFG_TIMEOUT_MS = 30_000
+export const CFG_NO_REPLY = '沒有回應，請看狀態再試'
+export const CFG_CANT = '這位現在不能從電腦換'
+export const CFG_OLD = '伺服器沒給能不能換（可能太舊），先不能從電腦換'
+let cfgBusy: { pid: string; at: number } | undefined
+/** 按「確定」時再查一次：人還在、伺服器還說能換、沒有在切換中；不行回原因（確認卡只在畫面上暫存，條件 2） */
+export function cfgRecheck(p: StatePerson | undefined, op: 'model' | 'effort' | 'perm'): string | undefined {
+  if (!p) return '這位已經不在線'
+  if (op === 'model' && !p.canModel) return p.whyModel ?? CFG_CANT
+  if (op === 'effort' && !p.canEffort) return p.whyEffort ?? CFG_CANT
+  if (op === 'perm' && !p.canPerm) return CFG_CANT
+  if (p.switching || p.effortSwitching) return '還在切換中，等切好再試'
+  return undefined
+}
+/** 送出三欄的一項：同時只送一個；30 秒沒回應就解開、寫「沒有回應，請看狀態再試」；toast 只放伺服器回的短句 */
+async function cfgRun($: EngineInterface, pid: string, op: 'model' | 'effort' | 'perm', path: string, body: Record<string, unknown>) {
+  const note = (t: string, ok: boolean) => { sendNote = { id: pid, text: `${ok ? '✓' : '✗'} ${t}`, ok }; $.ui.toast(t); $.ui.invalidate('ui.render') }
+  if (cfgBusy) { note('上一個還在確認，等一下再按', false); return }
+  const why = cfgRecheck(srvFresh(srvState, renderNow) ? srvState!.people.find(x => x.id === pid) : undefined, op)
+  if (why) { note(why, false); return }
+  const me = { pid, at: renderNow }
+  cfgBusy = me; $.ui.invalidate('ui.render')
+  try {
+    const r = await srvCall($, 'POST', path, body, { link: false, timeoutMs: CFG_TIMEOUT_MS })
+    if (!r) { note(CFG_NO_REPLY, false); return }
+    const ok = r.status >= 200 && r.status < 300 && !!r.json?.ok
+    note((r.status === 404 ? FEATURE_NOT_YET : String(r.json?.text ?? r.json?.error ?? CFG_NO_REPLY)).slice(0, 60), ok)
+  } finally { if (cfgBusy === me) cfgBusy = undefined; $.ui.invalidate('ui.render') }
+}
+let cardInputKey = 0
+type ChatPane = { id: string; plate: string; items: ChatItem[]; start: number; end: number; busy: boolean; sending: boolean; inputKey: number; live?: string; err?: string; readOnly?: boolean; open: Set<number> }
+let chatPane: ChatPane | null = null
+
+/** 等待端的自動允許判斷（0.64.1）：伺服器明確回 200＋on:true、而且指令不在排除清單才放行；其他（沒開伺服器、逾時、401、壞回應）一律照常詢問 */
+export function autoAllowDecision(tool: string, text: string, answer: { status: number; json: any } | undefined): boolean {
+  if (autoExcluded(tool, text)) return false
+  return answer?.status === 200 && answer.json?.on === true
+}
+async function panelTargetOf($: EngineInterface, now: number): Promise<PanelTarget> {
+  if (panelTgt && now - panelTgt.at < 60_000) return panelTgt
+  const base = officeRoot(await sharedDir($))
+  const t = panelTarget({
+    remoteJson: await $.fs.read(`${base}/remote.json`).then(String).catch(() => undefined),
+    base,
+    envPort: await $.env.get('PO_PANEL_PORT').catch(() => undefined),
+    envKeyFile: await $.env.get('PO_PANEL_KEYFILE').catch(() => undefined),
+  })
+  panelTgt = { ...t, at: now }
+  return t
+}
+/** 舊伺服器沒有這個端點（回 404）時，按鈕與傳話留的那一行（0.64.3） */
+export const FEATURE_NOT_YET = '手機版伺服器還沒更新，這個功能還不能用'
+/**
+ * 這次結果要不要改全域連線狀態（0.64.3，新規矩：舊伺服器回 404／403 只把那個功能當沒有）：
+ * - link:false（等待端的 /auto-allow、按鈕動作、/approve-recent）一律不改
+ * - 只有 /state.json 的 404 算伺服器太舊；其他端點的 404 只是那個功能還沒有，不改
+ */
+export function touchesLink(path: string, o: { link?: boolean }, status?: number): boolean {
+  if (o.link === false) return false
+  return !(status === 404 && path.split('?')[0] !== '/state.json')
+}
+/** 打本機伺服器：讀金鑰、3 秒逾時、記連線狀態（失敗退避、太舊不重試）；拿不到就回 undefined，呼叫端退回本機畫法 */
+async function srvCall($: EngineInterface, method: 'GET' | 'POST', path: string, body?: unknown, o: { timeoutMs?: number; link?: boolean } = {}): Promise<{ status: number; json: any } | undefined> {
+  const now = await $.clock.now()
+  if (!mayCall(link, now)) return undefined
+  const t = await panelTargetOf($, now)
+  if (now - keyCache.at > 60_000) keyCache = { at: now, key: keyOf(await $.fs.read(t.keyFile).catch(() => undefined)) }
+  const key = keyCache.key
+  if (!key) { if (touchesLink(path, o)) link = linkAfter(link, { hasKey: false }, now); return undefined }
+  const timeout = new Promise<'timeout'>(r => $.clock.after(o.timeoutMs ?? 3000, () => r('timeout')))
+  const res = await Promise.race([
+    $.http.fetch(urlOf(t, path), { method, headers: { 'x-po-key': key, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }).catch((e: unknown) => ({ error: String(e) })),
+    timeout,
+  ])
+  const at = await $.clock.now()
+  if (res === 'timeout' || 'error' in (res as object)) { if (touchesLink(path, o)) link = linkAfter(link, { error: 'unreachable', hasKey: true }, at); return undefined }
+  const r = res as { status: number; text: string }
+  const prev = link.state
+  if (touchesLink(path, o, r.status)) link = linkAfter(link, { status: r.status, hasKey: true }, at)
+  if (prev !== link.state) $.ui.invalidate('ui.render')
+  let json: any
+  try { json = JSON.parse(r.text) } catch {}
+  return { status: r.status, json }
+}
+/** 面板開著：拿名冊（2 秒一次，0.5 秒的重畫用上次的）；對話 pane 開著：拿新訊息與正在寫 */
+async function panelTick($: EngineInterface) {
+  lastTickAt = await $.clock.now()
+  if ((svgOpen || tablePane) && !stateBusy) {
+    stateBusy = true
+    try {
+      const r = await srvCall($, 'GET', '/state.json')
+      const now = await $.clock.now()
+      if (r && r.status === 200) srvState = fromState(r.json, now) ?? srvState
+      // 0.64.1：自動允許的設定被改（包括用 Bash 帶金鑰改的）→ toast 寫出誰、來源；第一次拿名冊只記，不跳舊的
+      if (srvState) {
+        const { fresh, seen } = newChanges(srvState.autoChanges, changeSeenAt < 0 ? Infinity : changeSeenAt)
+        if (changeSeenAt < 0) changeSeenAt = srvState.autoChanges.reduce((m, c) => Math.max(m, c.at), 0)
+        else { for (const c of fresh) $.ui.toast(changeText(c, srvState)); changeSeenAt = seen }
+      }
+      if (recentOpen && now - recentAt >= 5000) {
+        recentAt = now
+        const rr = await srvCall($, 'GET', '/approve-recent', undefined, { link: false })
+        if (rr?.status === 200 && Array.isArray(rr.json?.items)) recentItems = rr.json.items.slice(0, 20)
+      }
+    } finally { stateBusy = false }
+  }
+  if (chatPane && !chatPane.busy) { lastChatAt = lastTickAt; await chatPoll($, 'after').catch(() => undefined) }
+  if (tablePane && (await $.clock.now()) - tablePane.chatAt >= 5000) await tableChatPoll($).catch(() => undefined) // 桌子 pane 的聊天室 5 秒一次
+  // 共用筆記（0.65.3，顧問裁示）：開著時用這個 2 秒的 tick 隔一次拿一次（約 4 秒），不另開計時器；pane 或筆記關了就停
+  if (tablePane?.notesOpen && (tablePane.notesTick = (tablePane.notesTick + 1) % 2) === 0) await tableNotesPoll($).catch(() => undefined)
+}
+async function chatPoll($: EngineInterface, dir: 'first' | 'after' | 'before') {
+  const cp = chatPane
+  if (!cp) return
+  cp.busy = true
+  try {
+    const qs = dir === 'first' ? '&limit=20' : dir === 'after' ? `&after=${cp.end}` : `&before=${cp.start}`
+    const r = await srvCall($, 'GET', `/chat.json?id=${encodeURIComponent(cp.id)}${qs}`)
+    if (chatPane !== cp) return // 中途換人或關掉
+    if (!r || r.status !== 200 || !r.json?.ok) { cp.err = r?.json?.text ? String(r.json.text).slice(0, 80) : link.why ?? '連不上伺服器，停止更新'; $.ui.invalidate('ui.render'); return }
+    cp.err = undefined
+    const before = cp.items.length
+    const m = mergeChat(cp, r.json, dir)
+    cp.items = m.items; cp.start = m.start; cp.end = m.end
+    if (r.json.readOnly) cp.readOnly = true
+    const p = srvState?.people.find(x => x.id === cp.id)
+    if (p && ['typing', 'thinking', 'reading'].includes(p.mode)) {
+      const l = await srvCall($, 'GET', `/live.json?id=${encodeURIComponent(cp.id)}`)
+      cp.live = typeof l?.json?.writing === 'string' ? l.json.writing.slice(-400) : undefined
+    } else cp.live = undefined
+    if (cp.items.length !== before || dir === 'first') $.ui.invalidate('ui.render')
+    if (dir === 'first') void $.ui.scroll({ in: CHAT_PANE, to: 'end' } as any).catch(() => undefined)
+  } finally { cp.busy = false }
+}
+async function openChat($: EngineInterface, p: { id: string; plate: string }) {
+  chatPane = { id: p.id, plate: p.plate, items: [], start: 0, end: 0, busy: false, sending: false, inputKey: 0, open: new Set() }
+  await $.ui.open({ id: CHAT_PANE, title: `💬 ${p.plate}`, focus: true } as any).catch(() => undefined)
+  await chatPoll($, 'first').catch(() => undefined)
+}
+/** 傳話（/command）、打斷（/key esc）：結果只用短句 toast，不帶別人的對話內容 */
+async function sendTo($: EngineInterface, id: string, text: string): Promise<boolean> {
+  const say = (t: string, ok: boolean) => {
+    const hhmm = new Date(renderNow || Date.now()).toTimeString().slice(0, 5)
+    sendNote = { id, text: `${ok ? '✓' : '✗'} ${t}（${hhmm}）`, ok }
+    $.ui.toast(t)
+    $.ui.invalidate('ui.render')
+    return ok
+  }
+  const t = text.trim()
+  if (!t) return say('先寫要傳的話', false)
+  const r = await srvCall($, 'POST', '/command', { id, text: t })
+  if (!r) return say(link.why ?? '連不上伺服器', false)
+  if (r.status === 404) return say(FEATURE_NOT_YET, false)
+  if (r.status === 202) return say('不確定有沒有送到（逾時），先別重送', false)
+  if (!r.json?.ok) return say(`沒送出：${String(r.json?.error ?? r.json?.text ?? r.status).slice(0, 60)}`, false)
+  return say(r.json.text ? String(r.json.text).slice(0, 60) : '已送出', true)
+}
+async function interrupt($: EngineInterface, id: string) {
+  const r = await srvCall($, 'POST', '/key', { id, key: 'esc' })
+  const ok = !!r?.json?.ok
+  const t = r ? (r.status === 404 ? FEATURE_NOT_YET : String(r.json?.text ?? (ok ? '已叫他停下' : '沒做成'))).slice(0, 60) : link.why ?? '連不上伺服器'
+  sendNote = { id, text: `${ok ? '✓' : '✗'} ${t}`, ok }
+  $.ui.toast(t)
+  $.ui.invalidate('ui.render')
+}
+
 /** 面板點桌牌看聊天室：讀那桌的紀錄（過期的跳過；外掛不能刪檔，清檔由手機版伺服器做） */
 let tableChat: { id: number; at: number; items: ChatEntry[]; open: Set<number>; notes?: string[] } | null = null
 async function loadTableChat($: EngineInterface, id: number) {
+  tableChat = await readTableChat($, id, tableChat?.id === id ? tableChat.open : new Set())
+}
+/** 讀一桌的聊天室（浮層和桌子 pane 共用）；這桌不在了回 null */
+async function readTableChat($: EngineInterface, id: number, open: Set<number>): Promise<typeof tableChat> {
   const now = await $.clock.now()
   const { port, base, S } = await v2Seating($, everyone())
-  if (!S.tables.some(t => t.id === id)) { tableChat = null; return }
+  if (!S.tables.some(t => t.id === id)) return null
   const d = chatDir(base, port, id), items: ChatEntry[] = []
   for (const entry of await $.fs.list(d).catch(() => [])) {
     if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
@@ -782,7 +1153,185 @@ async function loadTableChat($: EngineInterface, id: number) {
   items.sort((a, b) => a.at - b.at)
   // 共用筆記（第 11 項，唯讀）：手機版伺服器寫的快照 notes/<port>-t<id>.view.json；沒開伺服器就沒有
   const notes = notesLines(await $.fs.read(`${base}/notes/${port}-t${id}.view.json`).catch(() => undefined))
-  tableChat = { id, at: now, items: items.slice(-30), open: tableChat?.id === id ? tableChat.open : new Set(), notes }
+  return { id, at: now, items: items.slice(-30), open, notes }
+}
+
+// ---------- 🪑 桌子 pane（0.65.2，盤點第 2 版前半；顧問裁示 ②）----------
+// 點桌牌開這個 pane（跟 💬 完整對話一樣：另一個 pane、開著才輪詢、關了就停）。畫面只是畫面：全部打伺服器現有的端點，
+// 結果字照伺服器回的。名單＋升主管、整桌傳話（只有文字）、改名、協作資料夾、人數（改小兩段式）、刪除（兩段式寫出桌名）、聊天室。
+// 0.65.3（後半，開會照使用者裁示拿掉）：缺主管、回覆等你的人、📒 共用筆記與交代、設成一組。
+// 隱私（0.64.0 規矩、顧問裁示）：筆記、別人最後說的話、回覆內容只畫在 pane 裡，不進 toast、$.ui.log；toast 只放伺服器回的短句
+/** 設定三欄的模型程度標籤（使用者 11/27：國小生、高中生、大學生、博士後⚠），跟手機 page.html 的 MODEL_TIER 同一份字 */
+export const MODEL_TIER: Record<string, string> = { haiku: '國小生', sonnet: '高中生', opus: '大學生', fable: '博士後' }
+const TABLE_PANE = 'po-table'
+export const TABLE_NEED_SERVER = '要開手機版伺服器（8767）才能在這裡改桌子、整桌傳話；現在只能看聊天室'
+/** 共用筆記（/table-notes.json 的一份，伺服器 tableNotes 的格式；欄位不對的丟掉） */
+export type TableNotes = {
+  decide: { text: string; where?: string }[]; asks: string[]
+  tasks: { title: string; progress: string; parts: { n: number; who: string; what: string; stateZh: string }[] }[]; doneTasks: number
+  auto: { plate: string; doing: string }[]; progress: { plate: string; head?: string; text?: string }[]
+  hasBoss: boolean; bossPart?: { scope?: string; parts: { title: string; text: string }[] }; admin?: { plate: string; text: string }; dir?: string
+}
+export function parseNotes(j: any): TableNotes | undefined {
+  if (!j || j.ok !== true) return undefined
+  const arr = (v: unknown): any[] => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [])
+  const str = (v: unknown, n = 4000) => (typeof v === 'string' ? v.slice(0, n) : '')
+  const task = (c: any) => ({ title: str(c.title, 200), progress: str(c.progress, 200), parts: arr(c.parts).map((x: any) => ({ n: Number(x.n) || 0, who: str(x.who, 40), what: str(x.what, 300), stateZh: str(x.stateZh, 20) })) })
+  return {
+    decide: arr(j.decide).filter(d => typeof d.text === 'string').map(d => ({ text: str(d.text, 600), ...(typeof d.where === 'string' && d.where ? { where: str(d.where, 200) } : {}) })),
+    asks: (Array.isArray(j.asks) ? j.asks : []).filter((a: unknown): a is string => typeof a === 'string').map((a: string) => a.slice(0, 2000)),
+    tasks: arr(j.tasks?.active).map(task), doneTasks: arr(j.tasks?.done).length,
+    auto: arr(j.auto).map(p => ({ plate: str(p.plate, 40), doing: str(p.doing, 200) })),
+    progress: arr(j.progress).map(p => ({ plate: str(p.plate, 40), ...(typeof p.head === 'string' ? { head: str(p.head, 200) } : {}), ...(typeof p.text === 'string' ? { text: p.text.slice(0, 4000) } : {}) })),
+    hasBoss: j.hasBoss === true,
+    ...(j.bossPart && typeof j.bossPart === 'object' ? { bossPart: { ...(typeof j.bossPart.scope === 'string' && j.bossPart.scope ? { scope: str(j.bossPart.scope) } : {}), parts: arr(j.bossPart.parts).map(x => ({ title: str(x.title, 100), text: str(x.text) })) } } : {}),
+    ...(j.admin && typeof j.admin.plate === 'string' ? { admin: { plate: str(j.admin.plate, 40), text: str(j.admin.text) } } : {}),
+    ...(typeof j.dir === 'string' ? { dir: j.dir.slice(0, 300) } : {}),
+  }
+}
+type TeamPreview = { ver: string; boss: string; members: string[]; dir: string; notify: number; again: boolean }
+type TablePane = { id: number; inputKey: number; busy: boolean; gone: Set<string>; note?: { text: string; ok: boolean; ask?: boolean }; sizeSure?: { n: number; moving: string[]; ids?: string[] }; delSure?: boolean; bossSure?: string; chat: typeof tableChat; chatAt: number
+  // 0.65.3：共用筆記（按下才拿；開著時 panelTick 隔一次拿一次）、交代輸入框的 key（送成功才換，更新不會蓋掉正在打的字）
+  notesOpen: boolean; notes?: TableNotes; notesErr?: string; notesTick: number; notesBusy: boolean; askKey: number
+  // 回覆等你的人：已回的（id → 當時的 since；之後又在等就重新列出來）、展開全文的、每位自己的輸入框 key
+  replied: Map<string, number>; replyOpen: Set<string>; replyKey: Map<string, number>
+  // 設成一組：preview 回來的確認卡（同時只留一個待確認）
+  team?: TeamPreview }
+let tablePane: TablePane | null = null
+async function openTablePane($: EngineInterface, id: number, name: string) {
+  tablePane = { id, inputKey: 0, busy: false, gone: new Set(), chat: null, chatAt: 0, notesOpen: false, notesTick: 0, notesBusy: false, askKey: 0, replied: new Map(), replyOpen: new Set(), replyKey: new Map() }
+  openMenu = null
+  tableChat = null
+  await $.ui.open({ id: TABLE_PANE, title: `🪑 ${name}`, focus: true } as any).catch(() => undefined)
+  await tableChatPoll($).catch(() => undefined)
+}
+async function tableChatPoll($: EngineInterface) {
+  const tp = tablePane
+  if (!tp) return
+  tp.chatAt = await $.clock.now()
+  const c = await readTableChat($, tp.id, tp.chat?.open ?? new Set()).catch(() => null)
+  if (tablePane !== tp) return
+  tp.chat = c
+  $.ui.invalidate('ui.render')
+}
+/** 一節的動作：打伺服器（不改全域連線狀態），結果留一行在 pane 裡＋toast；404＝舊伺服器，只把這一節當成沒有（0.64.3 規矩） */
+async function tableAct($: EngineInterface, section: string, path: string, body: Record<string, unknown>): Promise<{ status: number; json: any } | undefined> {
+  const tp = tablePane
+  if (!tp || tp.busy) return undefined
+  tp.busy = true
+  try {
+    const r = await srvCall($, 'POST', path, body, { link: false })
+    if (tablePane !== tp) return r
+    if (r?.status === 404) { tp.gone.add(section); tp.note = { text: `✗ ${FEATURE_NOT_YET}`, ok: false }; $.ui.toast(FEATURE_NOT_YET); return r }
+    const ok = !!r && r.status >= 200 && r.status < 300 && !!r.json?.ok
+    const t = String(r?.json?.text ?? r?.json?.error ?? link.why ?? '沒有回應').slice(0, 160)
+    const ask = !ok && r?.json?.confirm === true // 改小要再確認：不是錯誤
+    tp.note = { text: `${ok ? '✓' : ask ? '⚠' : '✗'} ${t}`, ok, ...(ask ? { ask: true } : {}) }
+    $.ui.toast(t.slice(0, 60))
+    lastTickAt = -1e9 // 下一次重畫就拿新的名冊
+    return r
+  } finally {
+    tp.busy = false
+    $.ui.invalidate('ui.render')
+  }
+}
+/** 人數：改小時伺服器回 confirm＋moving → 這顆換成「再按一次確定」；按第二次（同一個人數）才帶 force（顧問條件） */
+export async function pressTableSize($: EngineInterface, n: number) {
+  const tp = tablePane
+  if (!tp) return
+  const sure = tp.sizeSure?.n === n
+  clearCardConfirm() // 卡片上的確認卡也清掉（pc-model-effort 條件 2）
+  tp.delSure = false; tp.bossSure = undefined; tp.team = undefined // 同時只留一個待確認
+  // 0.65.3（顧問裁示）：第二次帶 expect＝第一次看到的 movingIds（session id）；名單變了伺服器不改、再回 confirm，這顆換成新名單
+  const r = await tableAct($, 'size', '/tables', { op: 'edit', id: tp.id, size: n, ...(sure ? { force: true, ...(tp.sizeSure?.ids ? { expect: tp.sizeSure.ids } : {}) } : {}) })
+  if (tablePane !== tp || !r) return
+  const j = r.json
+  tp.sizeSure = !j?.ok && j?.confirm && Array.isArray(j.moving) ? { n, moving: j.moving.map((x: unknown) => String(x)).slice(0, 20), ...(Array.isArray(j.movingIds) ? { ids: j.movingIds.map((x: unknown) => String(x)) } : {}) } : undefined
+}
+/** 刪除：第一次只換字（寫出桌名），第二次才送 */
+export async function pressTableDelete($: EngineInterface) {
+  const tp = tablePane
+  if (!tp) return
+  if (!tp.delSure) { clearCardConfirm(); tp.delSure = true; tp.sizeSure = undefined; tp.bossSure = undefined; tp.team = undefined; tp.note = undefined; $.ui.invalidate('ui.render'); return }
+  tp.delSure = false
+  const r = await tableAct($, 'delete', '/tables', { op: 'delete', id: tp.id, force: true })
+  if (r?.json?.ok && tablePane === tp) { tablePane = null; await $.ui.close({ id: TABLE_PANE } as any).catch(() => undefined) }
+}
+/** 升主管（沒主管的桌）：第一次換字，第二次才送 /table-boss */
+export async function pressTableBoss($: EngineInterface, pid: string) {
+  const tp = tablePane
+  if (!tp) return
+  if (tp.bossSure !== pid) { clearCardConfirm(); tp.bossSure = pid; tp.sizeSure = undefined; tp.delSure = false; tp.team = undefined; tp.note = undefined; $.ui.invalidate('ui.render'); return }
+  tp.bossSure = undefined
+  await tableAct($, 'boss', '/table-boss', { table: tp.id, id: pid })
+}
+
+// ---------- 0.65.3 桌子 pane 後半 ----------
+/** 共用筆記：GET /table-notes.json（不改全域連線狀態）；404＝舊伺服器，這一節當成沒有。內容只放進 pane，不 toast、不 log */
+async function tableNotesPoll($: EngineInterface) {
+  const tp = tablePane
+  if (!tp || !tp.notesOpen || tp.notesBusy) return
+  tp.notesBusy = true
+  try {
+    const r = await srvCall($, 'GET', `/table-notes.json?table=${tp.id}`, undefined, { link: false })
+    if (tablePane !== tp || !tp.notesOpen) return
+    if (r?.status === 404) { tp.gone.add('notes'); tp.notesOpen = false; return }
+    const n = r?.status === 200 ? parseNotes(r.json) : undefined
+    if (n) { tp.notes = n; tp.notesErr = undefined } else tp.notesErr = String(r?.json?.text ?? link.why ?? '讀不到共用筆記').slice(0, 120)
+  } finally {
+    tp.notesBusy = false
+    $.ui.invalidate('ui.render')
+  }
+}
+export async function pressTableNotes($: EngineInterface) {
+  const tp = tablePane
+  if (!tp) return
+  tp.notesOpen = !tp.notesOpen
+  tp.notesTick = 0
+  $.ui.invalidate('ui.render')
+  if (tp.notesOpen) await tableNotesPoll($)
+}
+/** 📝 交代：送 /table-note；成功才換輸入框（清空）並重拿筆記 */
+export async function sendTableAsk($: EngineInterface, text: string) {
+  const tp = tablePane
+  if (!tp) return
+  if (!text.trim()) { tp.note = { text: '✗ 先寫要交代的話', ok: false }; $.ui.invalidate('ui.render'); return }
+  const r = await tableAct($, 'notes', '/table-note', { table: tp.id, text })
+  if (r?.json?.ok && tablePane === tp) { tp.askKey += 1; await tableNotesPoll($) }
+}
+/** 回覆等你的人：送 /table-reply（一次一位）；送到的標「已回」收到最下面 */
+export const QUICK_REPLIES = ['繼續', '照你建議的'] as const // 跟手機一模一樣（顧問裁示）
+export async function sendTableReply($: EngineInterface, pid: string, text: string) {
+  const tp = tablePane
+  if (!tp) return
+  if (!text.trim()) { tp.note = { text: '✗ 先寫要回的話', ok: false }; $.ui.invalidate('ui.render'); return }
+  const since = srvState?.people.find(p => p.id === pid)?.since ?? 0
+  const r = await tableAct($, 'reply', '/table-reply', { table: tp.id, ids: [pid], text })
+  if (tablePane !== tp || !r?.json?.ok) return
+  const sent: string[] = Array.isArray(r.json.sent) ? r.json.sent.filter((x: unknown): x is string => typeof x === 'string') : [pid]
+  for (const id of sent) { tp.replied.set(id, since); tp.replyKey.set(id, (tp.replyKey.get(id) ?? 0) + 1) } // 只換回過的那幾位的框，別人打到一半的字不清（測試員 0.65.3 小地方）
+}
+/** 設成一組：先 preview 出確認卡，按「確定」才 go（帶 ver）；伺服器說「請重看確認卡」就自動重拿 preview */
+export async function pressTableTeam($: EngineInterface) {
+  const tp = tablePane
+  if (!tp) return
+  clearCardConfirm() // 卡片上的確認卡也清掉（pc-model-effort 條件 2）
+  tp.sizeSure = undefined; tp.delSure = false; tp.bossSure = undefined // 同時只留一個待確認
+  const r = await tableAct($, 'team', '/table-team', { table: tp.id, op: 'preview' })
+  if (tablePane !== tp) return
+  const j = r?.json
+  tp.team = j?.ok && typeof j.ver === 'string' ? { ver: j.ver, boss: String(j.boss ?? ''), members: Array.isArray(j.members) ? j.members.map((x: unknown) => String(x)).slice(0, 20) : [], dir: String(j.dir ?? ''), notify: Number(j.notify) || 0, again: j.again === true } : undefined
+  if (tp.team) tp.note = undefined // preview 的 text 是空的：不留一行空的 ✓
+  $.ui.invalidate('ui.render')
+}
+export async function pressTableTeamGo($: EngineInterface) {
+  const tp = tablePane
+  const v = tp?.team
+  if (!tp || !v) return
+  const r = await tableAct($, 'team', '/table-team', { table: tp.id, op: 'go', ver: v.ver })
+  if (tablePane !== tp) return
+  if (r?.json?.ok) { tp.team = undefined; $.ui.invalidate('ui.render'); return }
+  if (/請重看確認卡/.test(String(r?.json?.text ?? ''))) { const keep = tp.note; await pressTableTeam($); if (tablePane === tp) tp.note = keep }
 }
 
 /** Desktop v2 面板的名冊：座位、團隊照原名（name、agent、team）；名牌（plate）才套指令名→短代號（美術 A #14 複驗） */
@@ -793,10 +1342,20 @@ export function v2List(shown: Coworker[]) {
 }
 
 async function v2Svg($: EngineInterface, shown: Coworker[], pxWidth: number, pxHeight: number, oneshots: { label: string; n: number }[], menu?: V2Opts['menu']) {
+  // 伺服器模式（0.64.0）：人、座位、桌子都照 /state.json，不自己跑 assign（交接紀錄、configDirs 都跟手機一致；0.63.58 審查 N-1）
+  const now = await $.clock.now()
+  // 測試模式（PO_PANEL_PORT＋PO_PANEL_KEYFILE）伺服器沒開：只畫空辦公室和標記，不退回真 HOME 的名冊（主管 11/26：測試資料和真資料不混）
+  if (!srvFresh(srvState, now) && (await panelTargetOf($, now)).test) {
+    return v2PanelSvg([], [], { frame, night: nightMode, pxWidth, pxHeight, planes: [], planeFrames: PLANE_FRAMES, notices: [], oneshots: [], menu })
+  }
+  if (srvFresh(srvState, now)) {
+    const n = srvState!.oneshots
+    const ppl = srvState!.people.map(p => ({ ...p, plate: plateShown(p, srvState) })) // 0.64.1：開著自動允許的名牌加 ⚡；0.65.0：agy 本身自動也加 ⚡、Gemini App 加「・App」
+    return v2PanelSvg(ppl, srvState!.tables, { frame, night: nightMode, pxWidth, pxHeight, planes, planeFrames: PLANE_FRAMES, notices, oneshots: n > 0 ? [{ label: 'one-shot', n }] : [], menu })
+  }
   const { S, list, map } = await v2Seating($, shown)
-  const handing = v2Cache.handing ?? [], meets = v2Cache.meets ?? []
-  const inMeet = new Set(meets.flatMap(m => m.ids))
-  return v2PanelSvg(list.map(p => ({ ...p, seat: map.get(p.id), ...(inMeet.has(p.id) ? { meeting: true } : {}) })), tablesOut(S, list, map).map(t => { const m = meets.find(x => x.table === t.id); return { ...t, ...(handing.includes(t.id) ? { handover: true } : {}), ...(m ? { meeting: m.topic } : {}) } }), { frame, night: nightMode, pxWidth, pxHeight, planes, planeFrames: PLANE_FRAMES, notices, oneshots, menu })
+  const handing = v2Cache.handing ?? []
+  return v2PanelSvg(list.map(p => ({ ...p, seat: map.get(p.id) })), tablesOut(S, list, map).map(t => ({ ...t, ...(handing.includes(t.id) ? { handover: true } : {}) })), { frame, night: nightMode, pxWidth, pxHeight, planes, planeFrames: PLANE_FRAMES, notices, oneshots, menu })
 }
 
 /** 同桌（roadmap 第 1 項）：session id → 坐的協作桌（桌牌字），名單的「同桌」欄用；讀不到座位表就照同一套規則在記憶體排 */
@@ -806,7 +1365,7 @@ async function tableSeating($: EngineInterface, list: Coworker[]): Promise<Map<s
   // 缺主管的桌（第 5 項）：桌名後面標出來，名單上一眼看得到
   for (const t of tablesOut(S, seated)) {
     const sit = atTable(t.id, seated, map)
-    for (const p of sit) out.set(p.id, needsBoss(sit) ? `${t.label} ⚠ no manager (缺主管)` : t.label)
+    for (const p of sit) out.set(p.id, !('splitOf' in t) && needsBoss(sit) ? `${t.label} ⚠ no manager (缺主管)` : t.label) // 分桌不標（0.65.15）
   }
   return out
 }
@@ -1072,24 +1631,8 @@ async function followSession($: EngineInterface) {
   }
 }
 
-const meetingFile = (sessionsDir: string) => `${sessionsDir.replace(/\/sessions$/, '')}/meeting.json`
-
-/** 開會／散會：寫 meeting.json，各視窗每秒讀一次，參與者走進會議室、散會走回座位（只是畫面） */
-async function setMeeting($: EngineInterface, input: { action?: unknown; topic?: unknown; participants?: unknown; minutes?: unknown }): Promise<string> {
-  const file = meetingFile(await sharedDir($))
-  if (input.action === 'end') {
-    await $.fs.write(file, JSON.stringify({ until: 0 }))
-    return 'Meeting ended: participants walk back to their desks.'
-  }
-  const people = Array.isArray(input.participants) ? input.participants.filter((x): x is string => typeof x === 'string').map(x => x.trim()).filter(x => x.length > 0) : []
-  if (people.length === 0) return 'List participants (their ListAgents names or nameplates).'
-  // 預設不設期限：散會靠 action=end，或參與者全都離線
-  const minutes = typeof input.minutes === 'number' && input.minutes > 0 ? input.minutes : undefined
-  const topic = typeof input.topic === 'string' ? input.topic.slice(0, 60) : ''
-  await $.fs.write(file, JSON.stringify({ until: minutes ? (await $.clock.now()) + minutes * 60000 : Number.MAX_SAFE_INTEGER, topic, participants: people }))
-  return `Meeting: ${people.join(', ')} walk into the meeting room; ${minutes ? `ends automatically in ${minutes} min, ` : ''}end it with action=end (it also ends when all participants go offline).`
-}
-
+// 開會（office_meeting、meeting.json、走進會議室）拿掉了（使用者 2026-11-27）：meeting.json 不讀也不寫，舊版視窗還在寫也不影響
+export const MEETING_GONE = '開會功能已拿掉（0.65.x）：辦公室畫面不再顯示開會。Claude 視窗之間討論出方案的流程（skill team 的 meet.md）照舊可以用。'
 // 把自己的狀態寫到共用資料夾：一個 session 一個檔，不會互相覆蓋
 let ownAddr = ''
 async function publish($: EngineInterface, left: boolean) {
@@ -1142,7 +1685,7 @@ function clashNotes(list: Coworker[]): string[] {
 const TITLE_STALE_MS = 30 * 60000 // title 超過這麼久沒更新、又來新指令 = 可能換了工作
 const ERROR_SHOWN_MS = 10 * 60000 // 錯誤摘要在名單上留這麼久
 /** 本外掛版號，＝ .claude-plugin/plugin.json 的 version（升版兩處一起改；測試讀不到 json，沒有自動比對） */
-export const VERSION = '0.64.10'
+export const VERSION = '0.66.0'
 
 // 系統提示那段（英文較省 token；2026-10-31 jacky 裁示從 900 縮到約 340 字元：細節在 skill 與工具說明）
 export const ROLE_SECTION =
@@ -1242,7 +1785,15 @@ export const ctxText = (c: Pick<Coworker, 'ctxPct' | 'compacts'>): string =>
   c.ctxPct === undefined && !c.compacts ? '—' : `${c.ctxPct === undefined ? '?' : `${c.ctxPct}%`}${c.compacts ? ` ·compacted ${c.compacts}` : ''}`
 
 /** 辦公室名單（/office who 與 office_roster 共用）：主管在前，其餘依名牌 */
-export function roster(list: Coworker[], now: number, oneshot: { label: string; n: number }[] = [], sortBy?: 'tokens', seated?: Map<string, string>): string {
+/** 外掛太舊（0.65.1，跟伺服器同一張已知問題表 hooks/pluginVer.ts）：已知有問題的一位一行（紅），只是比較舊的併成一行 */
+export function verLines(list: Coworker[], mine = VERSION): string[] {
+  const w = list.filter(c => !c.kind).map(c => ({ c, w: verWarn(c.ver, mine) })).filter((x): x is { c: Coworker; w: NonNullable<ReturnType<typeof verWarn>> } => !!x.w)
+  const who = (c: Coworker) => c.agent ?? c.name
+  const bad = w.filter(x => x.w.level === 'bad').map(x => `🔴 ${who(x.c)}: plugin ${x.w.ver} is known broken — ${x.w.text}. Messages to it may not arrive; ask the user to run /reload-plugins in that window.`)
+  const old = w.filter(x => x.w.level === 'old')
+  return [...bad, ...(old.length ? [`Older plugin than this one (${mine}), works but should /reload-plugins when convenient: ${old.map(x => `${who(x.c)} (${x.w.ver})`).join(', ')}`] : [])]
+}
+export function roster(list: Coworker[], now: number, oneshot: { label: string; n: number }[] = [], sortBy?: 'tokens', seated?: Map<string, string>, mine = VERSION): string {
   const tableOf = seated?.size ? seated : undefined // 沒有人坐協作桌就不多這一欄
   const extra = oneshot.length > 0 ? `\nOne-shot conversations (claude -p, not listed): ${oneshotText(oneshot)}` : ''
   if (list.length === 0) return `Nobody in the office right now.${extra}`
@@ -1251,7 +1802,8 @@ export function roster(list: Coworker[], now: number, oneshot: { label: string; 
     const stale = titleStale(c)
     const doing = doingText(c, now) + (stale ? ` · latest prompt "${c.prompt!.text}"` : '')
     const title = !c.title ? '—' : c.titleAuto ? `${c.title} (auto)` : stale ? `${c.title} (set ${Math.round((now - c.titleAt!) / 60000)} min ago)` : c.title
-    const agent = c.kind === 'codex' ? `Codex: \`python ~/.claude/pixel-office/codex/codex_office.py send ${c.name} "…" --from <your name>\` (answers right away when idle)` : c.kind === 'agy' ? `Antigravity: \`python ~/.claude/pixel-office/agy/agy_office.py send ${c.name} "…" --from <your name>\` (delivered on its next action)` : c.agent ?? (c.addr ? `(no name) SendMessage with \`to=${c.addr}\`` : '(not registered, messages cannot reach it)')
+    // 0.64.3：教 office_send，不教 Bash（知識庫外掛的守門會擋 Bash 跑傳話腳本）
+    const agent = c.kind === 'codex' ? `Codex: office_send to=${c.name} (answers right away when idle)` : c.kind === 'agy' ? `Antigravity: office_send to=${c.name} (delivered on its next action; an idle one hired into the office tmux is woken)` : c.agent ?? (c.addr ? `(no name) SendMessage with \`to=${c.addr}\`` : '(not registered, messages cannot reach it)')
     return `| ${c.isMe ? '▶ ' : ''}${c.name} | ${title} |${tableOf ? ` ${tableOf.get(c.id) ?? '—'} |` : ''} ${c.role !== 'manager' ? 'staff' : isDeptLead(c, list) ? 'dept lead' : 'manager'}${c.auto ? ' (auto)' : ''}${c.team ? ` · under ${c.team}` : ''} | ${agent} | ${c.ref ?? '—'} | ${ctxText(c)} | ${fmtTokens(c.newTokens)} | ${doing} |`
   })
   const blockedNames = sorted.filter(c => c.blocked).map(c => c.name)
@@ -1262,6 +1814,7 @@ export function roster(list: Coworker[], now: number, oneshot: { label: string; 
     `Pixel office roster (${list.length} online, ${new Date(now).toISOString().slice(11, 19)} UTC)`,
     ...(blockedNames.length > 0 ? [`🔴 Blocked: ${blockedNames.join(', ')} (the user must say "allow" in each window; relaying from another session does not work)`] : []),
     ...clashNotes(sorted),
+    ...verLines(sorted, mine),
     ...sorted.filter(c => c.dup).map(c => `🔴 ${c.agent ?? c.name}: the same conversation is open in two windows (claude --resume of one session); they overwrite each other and look like one person here. Ask the user to close one.`),
     `| Name | Title |${tableOf ? ' Table |' : ''} Role | ListAgents name (for SendMessage) | ref | ctx | new tok | Now |`,
     `|---|---|${tableOf ? '---|' : ''}---|---|---|---|---|---|`,
@@ -1385,24 +1938,6 @@ async function refresh($: EngineInterface) {
   if (me.role !== 'manager' || hasReports(me, others) || reportsSeenAt === undefined) {
     reportsSeenAt = now
     demoteNoted = false
-  }
-  // 進入／離開開會：名單沒變也要排走路（閒著的人沒有狀態變化，不會觸發 showCrew）
-  // 臨時會議：~/.claude/pixel-office/meeting.json 的 {"until": <ms>} 在期限前算開會（主管寫檔，各視窗都看得到）
-  let until = 0
-  let who: string[] = []
-  try {
-    const raw = await $.fs.read(meetingFile(d))
-    const j = JSON.parse(typeof raw === 'string' ? raw : '{}')
-    until = Number(j.until) || 0
-    who = Array.isArray(j.participants) ? j.participants.filter((x: unknown): x is string => typeof x === 'string') : []
-    meetingTopic = typeof j.topic === 'string' ? j.topic : ''
-  } catch {}
-  // 不設期限的會議：參與者全都離線（主持人沒散會就關了視窗）也算散會，會議室不會一直掛著
-  const m = now < until && (who.length === 0 || everyone().some(isAttendee(who)))
-  if (m !== meeting || who.join('|') !== attendees.join('|')) {
-    meeting = m
-    attendees = who
-    trackMoves(everyone())
   }
   if (me.office && approveOn) await readApprovals($, d, now)
   await takeCommand($, d, now)
@@ -1867,6 +2402,40 @@ export function helperAsk(input: Record<string, unknown>, who: Pick<Coworker, 'i
   return { id: crypto.randomUUID(), from: who.id, agent: who.agent, plate: who.name, reason, task, ...(name ? { name } : {}), ...(input.kind === 'codex-art' ? { kind: 'codex-art' as const } : {}) }
 }
 
+/**
+ * office_send（0.64.3，顧問裁示 team-v2/office_send-裁示-2026-11-26.md）：Claude 傳話給 Codex／agy 改走外掛工具，不再叫模型用 Bash 跑腳本
+ * （知識庫外掛的 PreToolUse:Bash 守門會把 `python codex_office.py send …` 誤判成刪檔、覆蓋檔而擋下）。
+ * 這裡只決定要不要送、送給誰；能做的事固定（條件 1）：腳本路徑、子命令 send、--from 都由外掛決定，to 只認在線的 codex／agy，
+ * 參數照「選項 → to → 訊息」排（條件 2：送出的腳本只認第一個 --from，訊息就算是「--from 別人」也只是訊息）
+ */
+export const SEND_MAX = 4000
+export const AGY_NOT_YET = 'Messages to Antigravity (agy) sessions on this computer are supported from pixel-office 0.65.0 (its agy_office.py is not in the office folder yet); this one was not sent.'
+export type SendPlan = { error: string } | { kind: 'codex' | 'agy'; to: string; plate: string; text: string; from: string }
+export function sendPlan(input: Record<string, unknown>, crew: Pick<Coworker, 'id' | 'name' | 'kind' | 'agent' | 'isMe'>[], who: Pick<Coworker, 'name' | 'agent'>): SendPlan {
+  const to = typeof input.to === 'string' ? input.to.replace(/\s*\[[0-9a-f]+\]$/, '').trim() : ''
+  const text = typeof input.text === 'string' ? input.text.trim() : ''
+  if (!to) return { error: 'to is required: the nameplate (or id) from office_roster.' }
+  if (!text) return { error: 'text is required: the message to send.' }
+  const n = [...text].length
+  if (n > SEND_MAX) return { error: `The message is ${n} characters, over the ${SEND_MAX} limit. Nothing was sent; split it into shorter messages.` } // 條件 4：不截斷
+  const others = crew.filter(c => !c.isMe)
+  const hits = others.filter(c => c.kind === 'codex' || c.kind === 'agy').filter(c => to === c.name || to === c.id || (c.kind === 'codex' && to === c.id.slice('codex-'.length)))
+  if (hits.length === 0) {
+    const claude = others.filter(c => !c.kind && (to === c.name || to === c.agent || to === c.id))
+    if (claude.length > 0) return { error: `"${to}" is a Claude session: use SendMessage with to="${claude[0].agent ?? claude[0].name}" instead (office_send is only for Codex and Antigravity).` }
+    const list = others.filter(c => c.kind === 'codex' || c.kind === 'agy').map(c => `${c.name} (${c.kind === 'codex' ? 'Codex' : 'Antigravity'})`).join(', ')
+    return { error: `No Codex or Antigravity session "${to}" is online. Online: ${list || 'none'}. Check office_roster.` }
+  }
+  if (hits.length > 1) return { error: `"${to}" matches ${hits.length} sessions; use the id from office_roster: ${hits.map(c => c.id).join(', ')}` }
+  const h = hits[0]
+  const from = (who.agent ?? who.name).replace(/\s*\[[0-9a-f]+\]$/, '').trim() || 'claude'
+  return { kind: h.kind === 'agy' ? 'agy' : 'codex', to: h.id, plate: h.name, text, from }
+}
+/** 腳本是辦公室資料夾裡那份（外掛寫死，條件 1）：Codex、agy 的 hook 各自把自己同步過去 */
+export const sendScript = (office: string, kind: 'codex' | 'agy') => kind === 'agy' ? `${office}/agy/agy_office.py` : `${office}/codex/codex_office.py`
+/** 送出的指令（不經 shell）：選項 → 收件人 → 訊息（兩支腳本都只認第一個 --from） */
+export const sendArgv = (py: string, office: string, p: { kind: 'codex' | 'agy'; to: string; text: string; from: string }) => [py, '-I', sendScript(office, p.kind), 'send', '--from', p.from, p.to, p.text]
+
 const orderFile = (sessionsDir: string, sid: string) => `${officeRoot(sessionsDir)}/orders/${sid}.json`
 async function takeOrder($: EngineInterface, d: string, now: number) {
   if (me.id === 'me' || me.oneshot) return
@@ -2278,6 +2847,19 @@ export const register: Register = on => {
       },
     })
     await $.tool.register({
+      name: 'office_send',
+      description:
+        'Send a message to a Codex or Antigravity session in the pixel office (office_roster shows them as "Codex: office_send to=…"). For Claude sessions use SendMessage instead. The plugin delivers it with its own fixed script and signs it with your ListAgents name, so the reply comes back to you as a message. Max 4000 characters. If the message asks them to act on an account, password or key page, the user still does those steps themselves.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: 'Nameplate or id from office_roster (a trailing " [ref]" is fine)' },
+          text: { type: 'string', description: 'The message, up to 4000 characters' },
+        },
+        required: ['to', 'text'],
+      },
+    })
+    await $.tool.register({
       name: 'office_roster',
       description:
         'List online sessions: nameplate, title, collaboration table (Table column + Tablemates list), role, ListAgents name and ref (for SendMessage), current activity. Use to find a manager or owner, your tablemates (同桌), or confirm who someone is. Read-only.',
@@ -2314,21 +2896,6 @@ export const register: Register = on => {
           kind: { type: 'string', enum: ['codex-art'], description: 'Optional: codex-art = a Codex image helper. In task list the parts to draw and the reference image paths' },
         },
         required: ['reason', 'task'],
-      },
-    })
-    await $.tool.register({
-      name: 'office_meeting',
-      description:
-        'Meeting-room display: action=start walks participants in, end dismisses (also automatic when all are offline). Display only; sends nothing. Called by skill pixel-office:team meet.md.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['start', 'end'] },
-          topic: { type: 'string', description: 'Max 60 chars' },
-          participants: { type: 'array', items: { type: 'string' }, description: 'ListAgents names, nameplates or refs; `name [ref]` for same-named sessions' },
-          minutes: { type: 'number', description: 'Optional: auto-end after N minutes' },
-        },
-        required: ['action'],
       },
     })
     instance = await read($, instanceRef)
@@ -2373,6 +2940,8 @@ export const register: Register = on => {
     $.clock.every(500, () => {
       if (svgOpen) $.ui.invalidate('ui.render')
     })
+    // 0.64.0：面板開著才拿 /state.json、對話 pane 開著才拿新訊息（2 秒一次）；都關了就什麼都不打
+    $.clock.every(2000, () => { if (svgOpen || chatPane || tablePane) void panelTick($).catch(() => undefined) })
     $.clock.every(5000, () => void followSession($).then(() => followRename($)).then(() => publish($, false)).then(() => deliverMail($)).catch(() => undefined))
     // 每 10 秒重讀個人按鈕：某次讀取失敗（例如重載當下）會自己恢復；改了 buttons.json 也不必再打 /office buttons
     $.clock.every(10000, () => void loadButtons($).catch(() => undefined))
@@ -2435,10 +3004,21 @@ export const register: Register = on => {
     return { result: `Asked the user on the phone: "${ask.reason}". Wait for their answer (a message comes back); do not open helper sessions yourself.` }
   })
 
-  on('tool.call', { tool: 'mcp__pixel-office__office_meeting' }, async ($, e) => {
-    const text = await setMeeting($, e as unknown as Record<string, unknown>).catch(() => 'Could not write meeting.json; the meeting room was not updated.')
+  on('tool.call', { tool: 'mcp__pixel-office__office_send' }, async ($, e) => {
     await refresh($).catch(() => undefined)
-    return { result: text }
+    const p = sendPlan(e as unknown as Record<string, unknown>, everyone(), me)
+    if ('error' in p) return { result: p.error }
+    const office = officeRoot(await sharedDir($))
+    // agy：腳本還沒在辦公室資料夾（這台還沒裝 agy 那一半）＝0.65.0 起支援（條件 7）
+    if (!(await $.fs.read(sendScript(office, p.kind)).then(() => true).catch(() => false))) return { result: p.kind === 'agy' ? AGY_NOT_YET : 'The Codex side of the pixel office is not installed on this computer (no ~/.claude/pixel-office/codex/codex_office.py); nothing was sent.' }
+    try {
+      // cwd 固定在辦公室資料夾（條件 1）；Codex 腳本自己 20 秒逾時，這裡多等一點
+      const r = await $.process.run(sendArgv(await pyOf($), office, p), { cwd: office, timeoutMs: 30_000 })
+      const out = (r.exitCode === 0 ? r.stdout : r.stderr || r.stdout).trim().slice(0, 400)
+      return { result: r.exitCode === 0 ? `${out || 'Sent'} (to ${p.plate}; its reply comes back as a message)` : `Not sent to ${p.plate}: ${out || `exit code ${r.exitCode}`}` }
+    } catch (err) {
+      return { result: `Sending to ${p.plate} did not finish in 30 s; it may still arrive. Check before sending again. (${String(err).slice(0, 120)})` }
+    }
   })
 
   on('tool.call', { tool: ROSTER }, async $ => {
@@ -2527,6 +3107,16 @@ export const register: Register = on => {
       const toolUseId = matchAsk(asks, ev.tool_name, canon(ev.tool_input), await $.clock.now())
       if (!toolUseId) return next(e)
       await refresh($).catch(() => undefined)
+      // 自動允許（0.64.1）：問伺服器「我開著自動允許嗎」（1 秒逾時，問不到＝關，fail closed）；開著、而且指令不在排除清單 → 直接允許、記 approve-log（via auto）
+      const askText = approvalText(ev.tool_name, ev.tool_input)
+      if (!autoExcluded(ev.tool_name, askText)) {
+        // 0.64.3：link:false，舊伺服器回 404 不會讓面板以為整台伺服器太舊（等待端只當「沒開自動允許」，照常詢問）
+        const a = await srvCall($, 'GET', `/auto-allow?id=${encodeURIComponent(me.id)}`, undefined, { timeoutMs: 1000, link: false }).catch(() => undefined)
+        if (autoAllowDecision(ev.tool_name, askText, a)) {
+          await logAdopted($, JSON.stringify({ at: await $.clock.now(), kind: 'adopted', id: me.id, name: me.name, tool: ev.tool_name, text: askText.slice(0, 200), behavior: 'allow', via: 'auto', how: 'hook' })).catch(() => undefined)
+          return { decision: { behavior: 'allow' } }
+        }
+      }
       // 手機核准（0.63.51）：心跳在就等手機（預設 2 分鐘，不吃預算）；不然照原本只在電腦面板核准開著時送單
       const pw = await phoneLiveWait($) // 伺服器說手機（JWT 驗過）在看才等手機（A-2）
       if (pw === undefined && !officeApproves(everyone())) return next(e)
@@ -2549,7 +3139,15 @@ export const register: Register = on => {
   on('session.stop', ($, e, next) => { void closeOpenSlip($).catch(() => undefined); return next(e) })
 
   on('ui.close', async ($, e, next) => {
-    if ((e as { id?: unknown }).id === PANE) await setOffice($, false).catch(() => undefined)
+    const id = (e as { id?: unknown }).id
+    if (id === PANE) {
+      await setOffice($, false).catch(() => undefined)
+      svgOpen = false // 面板關了：不再拿 /state.json
+      openCard = null
+      if (link.state === 'old') link = LINK0 // 伺服器太舊時不重試，等下次面板打開再試一次（顧問條件 6）
+    }
+    if (id === CHAT_PANE) chatPane = null // 對話 pane 關了就停止輪詢
+    if (id === TABLE_PANE) tablePane = null // 桌子 pane 關了也停
     return next(e)
   })
 
@@ -2571,10 +3169,8 @@ export const register: Register = on => {
     const [sub, ...rest] = e.args.trim().split(/\s+/)
     const value = rest.join(' ')
     if (sub === 'role') return { text: await applyProfile($, { role: value }) }
-    if (sub === 'meeting') {
-      if (value === 'off') return { text: await setMeeting($, { action: 'end' }) }
-      return { text: meeting ? `In a meeting: ${meetingTopic || '(no topic)'}; participants ${attendees.length > 0 ? attendees.join(', ') : 'the manager\'s team'}. End it with /office meeting off` : 'No meeting right now. Meetings are started by skill pixel-office:team (say "start a meeting", or the model calls office_meeting).' }
-    }
+    // 開會功能拿掉了（使用者 2026-11-27）：子指令留著，只回一句（顧問裁示附加條件 4）
+    if (sub === 'meeting') return { text: MEETING_GONE }
     if (sub === 'pet') {
       const text = await setPet($, value)
       $.ui.invalidate('ui.render')
@@ -2620,7 +3216,7 @@ export const register: Register = on => {
       const all = everyone()
       return { text: roster(all, await $.clock.now(), oneshotGroups(oneshots), 'tokens', await tableSeating($, all).catch(() => undefined)) } // 人看的：最花的排最上面；給模型的 office_roster 維持主管在前
     }
-    if (sub !== '' && sub !== undefined) return { text: 'Usage: /office | /office who | /office role manager|staff | /office title <title> | /office name <letters/digits> | /office agent <ListAgents name> | /office team <manager>|off | /office auto on|off | /office approve on|off (answer others\' approvals, off by default) | /office buttons (reload personal buttons) | /office bite [name] (send the pet at someone) | /office pet [cat|baby|bird] (switch pet) | /office meeting [off] (meeting status / end) | /office hits (Desktop click calibration) | /office version' }
+    if (sub !== '' && sub !== undefined) return { text: 'Usage: /office | /office who | /office role manager|staff | /office title <title> | /office name <letters/digits> | /office agent <ListAgents name> | /office team <manager>|off | /office auto on|off | /office approve on|off (answer others\' approvals, off by default) | /office buttons (reload personal buttons) | /office bite [name] (send the pet at someone) | /office pet [cat|baby|bird] (switch pet) | /office meeting (removed) | /office hits (Desktop click calibration) | /office version' }
 
     await refresh($).catch(() => undefined)
     await loadButtons($).catch(() => undefined)
@@ -2766,6 +3362,188 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // 💬 完整對話 pane（0.64.0）：一則一段（Markdown），工具預設收合；字數預算 60,000（從最新往回），較舊的收在「載入更早」後面
+  on('ui.render', { component: 'Pane', requestId: CHAT_PANE }, async ($, e) => {
+    const { Box, Text, Button, Input } = $.ui.resolve(e) as Record<string, any>
+    const Markdown = ($.ui.resolve(e) as Record<string, any>).Markdown
+    const cp = chatPane
+    if (!cp) return <Box flexDirection="column"><Text dimColor>對話已關閉。從辦公室面板點人，再按「💬 完整對話」。</Text></Box>
+    if (!cp.busy && (await $.clock.now()) - lastChatAt >= 2000) { lastChatAt = await $.clock.now(); void chatPoll($, 'after').catch(() => undefined) }
+    const p = srvState?.people.find(x => x.id === cp.id)
+    const c = p ? cardLines(p, Date.now()) : undefined
+    const { shown, hidden } = chatBudget(cp.items)
+    const toggle = (i: number) => () => { cp.open.has(i) ? cp.open.delete(i) : cp.open.add(i); $.ui.invalidate('ui.render') }
+    const rows = shown.map((it, i) => {
+      const key = `ci-${cp.start}-${i}`
+      if (it.k === 'user') return <Box key={key} flexDirection="column" borderStyle="round" paddingX={1}>{Markdown ? <Markdown key={`${key}-m`} text={`${it.text ?? ''}${it.img ? `\n（附 ${it.img} 張圖）` : ''}`} /> : <Text>{it.text}</Text>}</Box>
+      if (it.k === 'ai') return Markdown ? <Markdown key={key} text={it.text ?? ''} /> : <Text key={key}>{it.text}</Text>
+      if (it.k === 'tool') return <Box key={key} flexDirection="column"><Button key={`${key}-b`} plain label={`🔧 ${it.name ?? ''} ${it.desc ?? ''}`.slice(0, 160)} onPress={toggle(i)} />{cp.open.has(i) && it.input ? <Text key={`${key}-in`} dimColor>{it.input}</Text> : null}</Box>
+      if (it.k === 'result') return <Box key={key} flexDirection="column"><Button key={`${key}-b`} plain label={it.err ? '  ↳ ❌ 失敗' : '  ↳ 成功'} onPress={toggle(i)} />{cp.open.has(i) && it.text ? <Text key={`${key}-t`} dimColor>{it.text}</Text> : null}</Box>
+      return <Text key={key} dimColor>{it.text ?? ''}</Text>
+    })
+    return (
+      <Box flexDirection="column">
+        <Text key="ch-status" color={cp.err ? 'red' : undefined} dimColor={!cp.err}>{cp.err ? cp.err : `${cp.plate}　${c?.status ?? ''}`}</Text>
+        {cp.start > 0 || hidden > 0 ? <Button key="ch-older" label={hidden > 0 ? `⬆ 較早的 ${hidden} 則（字數太多先收起）` : '⬆ 載入更早'} onPress={() => { if (hidden === 0) void chatPoll($, 'before') }} /> : null}
+        {rows}
+        {cp.live ? <Text key="ch-live" dimColor italic>{`✍ ${cp.live}`}</Text> : null}
+        {c?.stuck ? <Text key="ch-stuck" color="red">{c.stuck.text}</Text> : null}
+        {c?.stuck && c.stuck.options.length ? <Text key="ch-opts" dimColor>{`選項：${c.stuck.options.join('／')}`}</Text> : null}
+        {cp.readOnly ? <Text key="ch-ro" dimColor>這位在 App 裡，只能看（先接回後台才能傳話）</Text> : Input ? (
+          <Input key={`ch-input-${cp.inputKey}`} placeholder={`傳話給 ${cp.plate}`} submitLabel="送出" rows={2} onSubmit={async (v: string) => {
+            if (cp.sending) return
+            cp.sending = true
+            try { if (await sendTo($, cp.id, v)) { cp.inputKey += 1; $.ui.invalidate('ui.render') } } finally { cp.sending = false }
+          }} />
+        ) : null}
+        {sendNote && sendNote.id === cp.id ? <Text key="ch-note" color={sendNote.ok ? 'green' : 'red'}>{sendNote.text}</Text> : null}
+        <Box key="ch-act" flexDirection="row">
+          {p?.caps?.key !== false ? <Button key="ch-esc" label="⏸ 打斷" onPress={() => void interrupt($, cp.id)} /> : null}
+          <Button key="ch-close" label="關閉" onPress={() => { chatPane = null; void $.ui.close({ id: CHAT_PANE } as any).catch(() => undefined) }} />
+        </Box>
+      </Box>
+    )
+  })
+
+  // 🪑 桌子 pane（0.65.2）：名單＋升主管、整桌傳話、聊天室、設定（改名、協作資料夾、人數、刪除）
+  on('ui.render', { component: 'Pane', requestId: TABLE_PANE }, async ($, e) => {
+    const { Box, Text, Button, Input } = $.ui.resolve(e) as Record<string, any>
+    const tp = tablePane
+    if (!tp) return <Box flexDirection="column"><Text dimColor>桌子選單已關閉。從辦公室面板點桌牌再開。</Text></Box>
+    const now = await $.clock.now()
+    const t = srvFresh(srvState, now) ? tableInfo(srvState, tp.id) : undefined
+    const close = () => { tablePane = null; void $.ui.close({ id: TABLE_PANE } as any).catch(() => undefined) }
+    if (!t) return (
+      <Box flexDirection="column">
+        <Text key="tp-gone" color="red">{srvFresh(srvState, now) ? '這張桌子已經不在了' : TABLE_NEED_SERVER}</Text>
+        <Button key="tp-close" label="關閉" onPress={close} />
+      </Box>
+    )
+    const off = (sec: string) => tp.gone.has(sec)
+    const OLD = <Text dimColor>{FEATURE_NOT_YET}</Text>
+    const hhmm = (x: number) => { const d = new Date(x); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+    const chat = tp.chat
+    // 0.65.3：回覆等你的人（在等、不是卡在允許的，等最久的在上；已回的收在最下面；卡在允許的只列提示，不放快捷鍵）
+    const waiting = t.members.filter(m => m.mode === 'waiting')
+    const isDone = (m: TableMember) => tp.replied.has(m.id) && tp.replied.get(m.id) === (m.since ?? 0)
+    const asks = waiting.filter(m => !m.approval && !isDone(m)).sort((a, b) => (a.since ?? 0) - (b.since ?? 0))
+    const perms = waiting.filter(m => m.approval)
+    const done = t.members.filter(m => !m.approval && isDone(m))
+    const mins = (since?: number) => (since ? Math.max(0, Math.round((now - since) / 60e3)) : 0)
+    const bosses = t.members.filter(m => m.role === 'manager')
+    const gap = [t.groupUnreg ? `${t.groupUnreg} 位未登記` : '', t.groupUnnotified ? `${t.groupUnnotified} 位未通知` : ''].filter(Boolean).join('・')
+    const notes = tp.notes
+    return (
+      <Box flexDirection="column">
+        {t.noBoss ? <Text key="tp-noboss" color="red">{`⚠ 缺主管：這桌 ${t.members.length} 人沒有主管。請挑一位升主管，同桌其他人會掛到他底下。`}</Text> : null}
+        <Text key="tp-head" bold>{t.name}</Text>
+        <Text key="tp-sub" dimColor>{`${t.teamName ? `團隊：${t.teamName}` : '還沒有團隊坐這裡'}${t.splitOf !== undefined ? '・分桌' : ''}${t.auto ? '（自動開的；改過就會固定留著）' : ''}${t.status ? `・${t.status}` : ''}`}</Text>
+        {tp.note ? <Text key="tp-note" color={tp.note.ok ? 'green' : tp.note.ask ? 'yellow' : 'red'}>{tp.note.text}</Text> : null}
+
+        {asks.length || perms.length || done.length ? <Text key="tp-wh" bold>{`⏰ 回覆等你的人${asks.length + perms.length ? `（${asks.length + perms.length}）` : ''}`}</Text> : null}
+        {(asks.length || perms.length || done.length) && off('reply') ? OLD : null}
+        {off('reply') ? null : asks.map(m => {
+          const said = (m.reply ?? '').trim(), lines = said.split('\n'), more = lines.length > 3, open = tp.replyOpen.has(m.id)
+          return (
+            <Box key={`tp-w-${m.id}`} flexDirection="column">
+              <Button key={`tp-wn-${m.id}`} plain label={`${m.plate}　等了 ${mins(m.since)} 分鐘`} onPress={() => { openCard = m.id; cardInputKey += 1; $.ui.invalidate('ui.render') }} />
+              <Button key={`tp-ws-${m.id}`} plain label={!said ? '（沒有最後的話）' : open || !more ? said : `${lines.slice(0, 3).join('\n')} ▸ 展開`} onPress={() => { if (!more) return; open ? tp.replyOpen.delete(m.id) : tp.replyOpen.add(m.id); $.ui.invalidate('ui.render') }} />
+              {Input ? <Input key={`tp-r-${m.id}-${tp.replyKey.get(m.id) ?? 0}`} placeholder={`輸入給 ${m.plate} 的回覆…`} submitLabel="送出" rows={1} onSubmit={(v: string) => void sendTableReply($, m.id, v)} /> : null}
+              <Box key={`tp-wq-${m.id}`} flexDirection="row">
+                {QUICK_REPLIES.map((q, i) => <Button key={`tp-rq-${m.id}-${i}`} label={q} onPress={() => void sendTableReply($, m.id, q)} />)}
+              </Box>
+            </Box>
+          )
+        })}
+        {off('reply') ? null : perms.map(m => <Button key={`tp-wp-${m.id}`} plain label={`⚠ ${m.plate}・${m.approval}：卡在允許，到他的狀態卡看（等了 ${mins(m.since)} 分鐘；這裡不能代按）`} onPress={() => { openCard = m.id; cardInputKey += 1; $.ui.invalidate('ui.render') }} />)}
+        {off('reply') ? null : done.map(m => <Text key={`tp-wd-${m.id}`} dimColor>{`${m.plate}　已回`}</Text>)}
+        {!off('reply') && done.length && !asks.length && !perms.length ? <Text key="tp-wall" dimColor>這桌都回完了</Text> : null}
+
+        {off('notes') ? <><Text key="tp-nh" bold>📒 共用筆記</Text>{OLD}</> : <Button key="tp-notes" label={`${tp.notesOpen ? '▾' : '▸'} 📒 共用筆記${t.decide ? `（待你決定 ${t.decide}）` : ''}${t.tasks ? `・進行中的任務 ${t.tasks} 件` : ''}`} onPress={() => void pressTableNotes($)} />}
+        {tp.notesOpen && !off('notes') ? (
+          <Box key="tp-nbody" flexDirection="column">
+            {!notes ? <Text key="tp-n-load" dimColor>{tp.notesErr ?? '讀取中…'}</Text> : <>
+              {tp.notesErr ? <Text key="tp-n-err" color="red">{`✗ ${tp.notesErr}（下面是上一份）`}</Text> : null}
+              <Text key="tp-n-dh" bold color={notes.decide.length ? 'yellow' : undefined}>{`待你決定（${notes.decide.length}）`}</Text>
+              {notes.decide.length ? notes.decide.map((d, i) => <Text key={`tp-n-d-${i}`} color="yellow">{`⚠ ${d.text}${d.where ? `（細節：${d.where}）` : ''}`}</Text>) : <Text key="tp-n-d0" dimColor>沒有要你決定的事</Text>}
+              <Text key="tp-n-ah" bold>使用者交代</Text>
+              {notes.asks.length ? notes.asks.map((a, i) => <Text key={`tp-n-a-${i}`}>{a}</Text>) : <Text key="tp-n-a0" dimColor>還沒有交代</Text>}
+              <Text key="tp-n-th" bold>{`任務${notes.tasks.length ? `（進行中 ${notes.tasks.length} 件）` : ''}`}</Text>
+              {notes.tasks.length ? notes.tasks.map((c, i) => <Text key={`tp-n-t-${i}`}>{[`■ ${c.title}　${c.progress}`, ...c.parts.map(x => `  ${x.n}. ${x.who}：${x.what}（${x.stateZh}）`)].join('\n')}</Text>) : <Text key="tp-n-t0" dimColor>還沒有進行中的任務</Text>}
+              {notes.doneTasks ? <Text key="tp-n-td" dimColor>{`已完成 ${notes.doneTasks} 件（留 7 天，手機上可以展開）`}</Text> : null}
+              <Text key="tp-n-uh" bold>分工與進度（自動）</Text>
+              {notes.auto.length ? notes.auto.map((x, i) => <Text key={`tp-n-u-${i}`}>{`${x.plate}・${x.doing}`}</Text>) : <Text key="tp-n-u0" dimColor>—</Text>}
+              <Text key="tp-n-ph" bold>各人做到哪</Text>
+              {notes.progress.length ? notes.progress.map((x, i) => <Text key={`tp-n-p-${i}`}>{x.head ? `${x.plate}　${x.head}\n${x.text ?? ''}` : `${x.plate}　還沒有檢查點`}</Text>) : <Text key="tp-n-p0" dimColor>—</Text>}
+              <Text key="tp-n-bh" bold>主管寫的</Text>
+              {!notes.hasBoss ? <Text key="tp-n-b0" dimColor>這桌還沒有主管</Text> : !notes.bossPart || (!notes.bossPart.scope && !notes.bossPart.parts.length) ? <Text key="tp-n-b1" dimColor>主管還沒寫目標、交接紀錄、重要檔案</Text>
+                : <Text key="tp-n-b">{[notes.bossPart.scope ? `範圍：${notes.bossPart.scope}` : '', ...notes.bossPart.parts.map(x => `【${x.title}】\n${x.text}`)].filter(Boolean).join('\n')}</Text>}
+              {notes.admin ? <Text key="tp-n-adm">{`行政整理（${notes.admin.plate}）\n${notes.admin.text.trim() || '行政還沒寫'}`}</Text> : null}
+              {notes.dir ? <Text key="tp-n-dir" dimColor>{`筆記資料夾：${notes.dir}`}</Text> : null}
+            </>}
+            {Input ? <Input key={`tp-ask-${tp.askKey}`} placeholder="📝 交代：輸入新的交代…（直接記下來、傳給主管）" submitLabel="交代" rows={2} onSubmit={(v: string) => void sendTableAsk($, v)} /> : null}
+          </Box>
+        ) : null}
+
+        {t.splitOf !== undefined ? <Text key="tp-split" dimColor>{`這是「${t.mainName}」的分桌：整隊的事（設成一組、升主管、找行政、交接）請到主桌`}</Text>
+          : !t.members.length ? null : off('team') ? <><Text key="tp-th" bold>設成一組</Text>{OLD}</>
+          : bosses.length !== 1 ? <Text key="tp-team-no" dimColor>{`設成一組：${bosses.length ? `這桌有 ${bosses.length} 位主管，先降一位` : '先指定主管（同桌名單按「升主管」）'}`}</Text>
+          : tp.team ? (
+            <Box key="tp-team-card" flexDirection="column">
+              <Text key="tp-tc-h" bold color="yellow">設成一組：會做這三件事</Text>
+              <Text key="tp-tc-1">{`1. 登記身分：${tp.team.boss} 登記成主管；${tp.team.members.length ? `${tp.team.members.join('、')} 掛到他底下` : '目前沒有其他成員'}（之後換桌、離桌不會自動撤銷）`}</Text>
+              <Text key="tp-tc-2">{`2. 協作紀錄：${tp.team.dir}/collab.md（已有就只補成員列，不覆蓋）`}</Text>
+              <Text key="tp-tc-3">{`3. 通知：${tp.team.notify ? `傳訊息給 ${tp.team.notify} 位${tp.team.again ? '（只通知新成員與主管）' : ''}` : '大家都通知過了，這次不再傳'}`}</Text>
+              <Box key="tp-tc-b" flexDirection="row">
+                <Button key="tp-team-go" label="確定" onPress={() => void pressTableTeamGo($)} />
+                <Button key="tp-team-no2" label="取消" onPress={() => { tp.team = undefined; $.ui.invalidate('ui.render') }} />
+              </Box>
+            </Box>
+          )
+          : <Button key="tp-team" label={t.grouped ? (gap ? `已成組・${gap}（按這裡補登記、補通知）` : '已成組（再按會重新登記，已通知過的不再通知）') : t.groupPartial ? `設成一組（上次沒做完${gap ? `：${gap}` : ''}；再做一次，已完成的不重複）` : `設成一組（主管 ${bosses[0].plate}、成員 ${t.members.length - 1} 位：登記身分、建協作紀錄、通知每個人）`} onPress={() => void pressTableTeam($)} />}
+
+        <Text key="tp-mh" bold>{`同桌名單（${t.members.length}／${t.size}）`}</Text>
+        {t.members.length === 0 ? <Text key="tp-m0" dimColor>現在沒有人坐這張桌子</Text> : null}
+        {t.members.map(m => (
+          <Box key={`tp-m-${m.id}`} flexDirection="row">
+            <Button key={`tp-mb-${m.id}`} plain label={`${m.role === 'manager' ? '★ ' : ''}${m.plate}　${m.modeText ?? m.mode ?? ''}${m.agent ? `・${m.agent}` : ''}`} onPress={() => { openCard = m.id; cardInputKey += 1; $.ui.invalidate('ui.render') }} />
+            {t.noMgr ? (m.kind ? <Text key={`tp-mk-${m.id}`} dimColor>　主管只能是 Claude</Text>
+              : off('boss') ? null
+              : <Button key={`tp-boss-${m.id}`} label={tp.bossSure === m.id ? `確定升 ${m.plate}？` : '升主管'} onPress={() => void pressTableBoss($, m.id)} />) : null}
+          </Box>
+        ))}
+
+        <Text key="tp-sayh" bold>📣 傳話給這桌</Text>
+        {t.members.length === 0 ? <Text key="tp-say0" dimColor>沒有人可以傳</Text> : off('say') ? OLD : Input ? (
+          <Input key={`tp-say-${tp.inputKey}`} placeholder={`會嘗試送給同桌 ${t.members.length} 位（只能傳文字，照片請用手機）`} submitLabel="送出" rows={2} onSubmit={async (v: string) => {
+            if (!v.trim()) { tp.note = { text: '✗ 先寫要傳的話', ok: false }; $.ui.invalidate('ui.render'); return }
+            const r = await tableAct($, 'say', '/table-say', { table: tp.id, text: v.trim() })
+            if (r?.json?.ok) tp.inputKey += 1
+          }} />
+        ) : null}
+
+        <Text key="tp-ch" bold>{`💬 聊天室${chat ? `（${chat.items.length} 則，最近 30 天）` : ''}`}</Text>
+        {!chat || chat.items.length === 0 ? <Text key="tp-ch0" dimColor>還沒有同桌互傳的話</Text> : chat.items.map((c, i) => {
+          const f = firstLine(c.text), open = chat.open.has(i)
+          const head = `${hhmm(c.at)} ${c.from.name} → ${c.to.name}：`
+          return <Button key={`tp-c-${i}`} plain label={open ? `${head}\n${c.text}` : `${head}${f.head}${f.more ? ' ▸' : ''}`} onPress={() => { if (!f.more) return; open ? chat.open.delete(i) : chat.open.add(i); $.ui.invalidate('ui.render') }} />
+        })}
+
+        <Text key="tp-seth" bold>設定</Text>
+        {off('name') ? OLD : Input ? <Input key={`tp-name-${tp.inputKey}`} placeholder={`桌子名字（現在：${t.name}，最多 12 字）`} submitLabel="改名" onSubmit={async (v: string) => { if (v.trim()) await tableAct($, 'name', '/tables', { op: 'edit', id: tp.id, name: v.trim() }) }} /> : null}
+        {off('collab') ? OLD : Input ? <Input key={`tp-collab-${tp.inputKey}`} placeholder={`協作資料夾（現在：${t.collab ?? '照主管的工作資料夾找'}）；空白送出＝清掉`} submitLabel="存" onSubmit={async (v: string) => { await tableAct($, 'collab', '/tables', { op: 'edit', id: tp.id, collab: v.trim() }) }} /> : null}
+        <Text key="tp-sizeh" dimColor>幾人座</Text>
+        {off('size') ? OLD : (
+          <Box key="tp-sizes" flexDirection="row">
+            {t.sizes.map(n => <Button key={`tp-size-${n}`} label={tp.sizeSure?.n === n ? `再按一次確定改成 ${n} 人（會移出：${tp.sizeSure.moving.join('、')}）` : `${n === t.size ? '● ' : ''}${n} 人`} onPress={() => void pressTableSize($, n)} />)}
+          </Box>
+        )}
+        {off('delete') ? OLD : <Button key="tp-del" label={tp.delSure ? `再按一次確定刪除「${t.name}」（坐在這裡的人會改坐別處）` : '刪除這張桌子'} onPress={() => void pressTableDelete($)} />}
+        <Button key="tp-close" label="關閉" onPress={close} />
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const list = await read($, crew)
     const shown = list.length > 0 ? list : everyone() // 名字照原樣（座位、團隊都靠它）；指令名換短代號只在畫名牌時做（美術 A #14、複驗）
@@ -2796,6 +3574,8 @@ export const register: Register = on => {
       }
       svgOpen = true
       setSpread(true)
+      renderNow = await $.clock.now()
+      if ((await $.clock.now()) - lastTickAt >= 2000) void panelTick($).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
       // 場景撐滿面板高（jacky 2026-10-27：下面不要留白）：上面只有核准列另外佔高，夜間模式在窗戶上、個人按鈕畫在場景裡
       // 向量版最大情境（112×80、30 人＋貓＋紙飛機＋開會＋排隊）約 6.6 萬字元（2026-10-27 實測，含素材表與走路格 3.1 萬），在 Svg 上限 131072 內；超過就縮小再畫
       const approvals = approvalRows($, els, now)
@@ -2816,19 +3596,21 @@ export const register: Register = on => {
       if (v2 && v2.svg.length <= SVG_MAX) {
         width = sw
         rows = sr
-        lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined, meeting, attendees) // 走路、開會、排隊的計算照舊用得到
+        lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined) // 走路、排隊的計算照舊用得到
         lastHits = v2.hits // 家具選單、點窗戶切夜間跟原本一樣；v2 沒有寵物、柯基
         lastMenuHits = v2.menuHits ?? []
         lastFixed = []
         sceneW = v2.w
         svg = v2.svg
       }
+      // 0.64.1（顧問上線條件 2）：v2 畫不下（人數太多）退回舊的 2dPig 畫面時，頂端寫一行說明；安全顯示（橫幅、全部關閉、toast、告警）照樣在
+      const fellBack = !svg
       for (let tries = 0; tries < 4 && !svg; tries++) {
         if (width !== sw || rows !== sr) {
           width = sw
           rows = sr
         }
-        lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined, meeting, attendees)
+        lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined)
         const v = drawVector(shown, frame, width, rows, liveWalkers(), lastPlaced, { ...sceneOpts(), clock, corgiFed, oneshots: oneshotGroups(oneshots) }) // Desktop 畫 2dPig 素材＋向量名牌；終端機照舊點陣
         svg = vectorSvg(v)
         lastHits = v.hits
@@ -2846,8 +3628,39 @@ export const register: Register = on => {
       const k = e.props.bodyColumns / (sceneW || width)
       // 舊格式的個人按鈕（沒有 object）：疊在員工區上緣左邊的空地，不另外佔一塊白底（v2：會議室下方、協作區標示上方）
       const at = sceneW ? cellAt(12, 62, 'desktop', k) : cellAt(GEOM.WALL + 1, GEOM.OPEN_Y + 1, 'desktop', k)
+      const badge = panelTgt ? linkBadge(link, panelTgt) : undefined
+      const autoLine = srvFresh(srvState, renderNow) ? autoBanner(srvState) : undefined
+      const agyLine = srvFresh(srvState, renderNow) ? agyAutoBanner(srvState) : undefined
+      const lastChange = srvFresh(srvState, renderNow) ? srvState!.autoChanges[srvState!.autoChanges.length - 1] : undefined
       return (
         <Box flexDirection="column">
+          {/* 靠左、會換行：真面板驗收時靠右對齊在窄面板上被切掉一半（中文字寬兩格） */}
+          {badge ? <Box key="po-badge" flexDirection="row"><Text wrap="wrap" color={panelTgt?.test ? 'magenta' : 'yellow'}>{badge}</Text></Box> : null}
+          {fellBack ? <Text key="po-fallback" wrap="wrap" color="yellow">{`人數太多（${srvFresh(srvState, renderNow) ? srvState!.people.length : shown.length} 人），改用簡易畫面；點人和狀態卡暫時不能用。`}</Text> : null}
+          {/* 0.64.1：自動允許常駐橫幅＋全部關閉、最近一次設定變更、紀錄檔告警、最近允許清單 */}
+          {autoLine ? (
+            <Box key="po-auto" flexDirection="row">
+              <Text key="po-auto-t" bold color="red">{autoLine}</Text>
+              <Button key="po-auto-off" label="全部關閉" onPress={() => void panelAct($, '/auto-allow', { all: true, on: false }, agyLine ? AGY_OFF_NOTE : undefined)} />
+            </Box>
+          ) : null}
+          {/* 0.65.0：agy 本身自動執行（全域設定）另一行，不放關閉鈕（辦公室關不了） */}
+          {agyLine ? <Text key="po-agy-auto" color="yellow">{agyLine}</Text> : null}
+          {/* 0.65.1：agy 外掛用的 Python 不見了（hook 全失效，agy 會從名冊消失）：跟手機頂端同一句，重跑 install 才會消失 */}
+          {srvFresh(srvState, renderNow) && srvState!.agyPyGone ? <Text key="po-agy-py" wrap="wrap" color="red">{`⚠ ${AGY_PY_GONE}`}</Text> : null}
+          {lastChange ? <Text key="po-auto-last" dimColor>{`最近變更：${changeText(lastChange, srvState)}`}</Text> : null}
+          {(srvFresh(srvState, renderNow) ? srvState!.alerts : []).map(a => (
+            <Box key={`po-alert-${a.id}`} flexDirection="row">
+              <Text color="red">{`⚠ ${a.text}`}</Text>
+              <Button key={`po-alert-ok-${a.id}`} label="知道了" onPress={() => void panelAct($, '/alerts-ack', { id: a.id })} />
+            </Box>
+          ))}
+          {srvFresh(srvState, renderNow) ? <Button key="po-recent" label={recentOpen ? '最近允許 ▴' : '最近允許 ▾'} onPress={() => { recentOpen = !recentOpen; recentAt = 0; $.ui.invalidate('ui.render') }} /> : null}
+          {recentOpen ? (
+            <Box key="po-recent-box" flexDirection="column" borderStyle="round" paddingX={1}>
+              {recentItems.length ? recentItems.map((x, i) => <Text key={`po-recent-${i}`} dimColor>{`${new Date(x.at).toTimeString().slice(0, 5)} ${x.name} ${x.tool}（${x.via}）${x.text}`.slice(0, 120)}</Text>) : <Text key="po-recent-none" dimColor>還沒有紀錄</Text>}
+            </Box>
+          ) : null}
           {approvals}
           <Box key="stage">
             <Svg key="scene" source={svg} alt={`Pixel office: ${shown.length} online`} />
@@ -2876,7 +3689,7 @@ export const register: Register = on => {
     const row = mine.filter(b => !b.object)
     width = sceneWidth(e.props.bodyColumns)
     rows = sceneRows(e.props.scroll?.bodyRows) // 撐滿面板，扣掉預留空白與按鈕列
-    lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined, meeting, attendees)
+    lastPlaced = assignSeats(shown, width, rows, lastPlaced ?? undefined)
 
     return (
       <Box flexDirection="column">

@@ -1,7 +1,7 @@
-# 由 2dpig/PixelOfficeAssets.png 產生 Desktop 向量畫面用的素材表：
-#   assets/office-sheet.png —— 原素材表去掉天空（上 40 列）＋ 5 個人物 × 8 種上衣顏色
+# 由 2dpig/PixelOfficeAssets.png（家具、寵物、椅子）和手機版 MG1 人物圖產生 Desktop 向量畫面（簡化畫面、舊 Desktop 畫面）用的素材表：
+#   assets/office-sheet.png —— 原素材表去掉天空（上 40 列）＋ 4 種角色 × 6 格人物（0.65.4 起，取代 2dPig 的 5 個人 × 9 種上衣）
 #   hooks/sheet.ts          —— 上面那張的 base64 與每個圖素的裁切框（vector.ts 用）
-# 用法：python assets/build_sheet.py（改了這支或素材就重跑，兩個產物都進 repo）
+# 用法：python assets/build_sheet.py（改了這支或素材就重跑，兩個產物都進 repo；人物格讀 remote/v2/assets/full_*，要先有那批圖）
 import base64, io, sys
 from pathlib import Path
 from PIL import Image
@@ -10,7 +10,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 HERE = Path(__file__).resolve().parent
 SRC = HERE / '2dpig' / 'PixelOfficeAssets.png'
 TOP = 40  # 天空不用
-CELL_W, CELL_H = 20, 25  # 人物格：腳底貼格底、腿的中線在 x=10，頭的中心約在 (10, 8.5)
+CELL_W, CELL_H = 20, 25  # 人物格：腳底貼格底、身體中線在 x=10，頭的中心在 (10, HEAD_Y)
 
 # 原素材表上的圖素（x, y, w, h，原座標；輸出時 y 減 TOP）
 SPRITES = {
@@ -32,27 +32,14 @@ SPRITES = {
     'vending': (159, 123, 24, 34), 'fridge': (184, 126, 24, 31),
 }
 
-# 人物：裁切框、腿的中線（框內 x）、上衣所在列（框內，含頭尾）、上衣的 主色／暗色／亮色（Sweetie 16 色）、腿從第幾列起
-PEOPLE = [
-    ((2, 105, 15, 23), 7, (13, 17), {'94b0c2': 'base', '566c86': 'dark', 'f4f4f4': 'light'}, 19),
-    ((19, 104, 19, 24), 7, (14, 18), {'f4f4f4': 'base', '94b0c2': 'dark'}, 19),
-    ((40, 107, 13, 21), 6, (11, 15), {'f4f4f4': 'base', '94b0c2': 'dark'}, 16),
-    ((3, 132, 17, 23), 9, (12, 17), {'41a6f6': 'base', '3b5dc9': 'dark'}, 20),
-    ((22, 132, 17, 23), 9, (12, 17), {'b13e53': 'base', '5d275d': 'dark'}, 20),
-]
-# 第 0 種＝原色；不用橘、黃（會跟膚色糊在一起）；倒數第二種是 agy 的白衣藍紫邊（jacky 2026-10-29 選），最後一種是主管的深藍西裝（vector.ts 的 SUIT）
-SHIRTS = [
-    None,
-    {'base': 'b13e53', 'dark': '5d275d', 'light': 'ef7d57'},
-    {'base': '5d275d', 'dark': '1a1c2c', 'light': 'b13e53'},
-    {'base': '38b764', 'dark': '257179', 'light': 'a7f070'},
-    {'base': '41a6f6', 'dark': '3b5dc9', 'light': '73eff7'},
-    {'base': '257179', 'dark': '29366f', 'light': '73eff7'},
-    {'base': '566c86', 'dark': '333c57', 'light': '94b0c2'},
-    {'base': 'f4f4f4', 'dark': '7b61ff', 'light': 'ffffff'},
-    {'base': '29366f', 'dark': '1a1c2c', 'light': '3b5dc9'},
-]
-
+# 人物（0.65.4）：MG1 四種角色的手機版人物圖（224×256，腳底在 (112, 250)、臉的中心約在 (112, 86)）裁 MG1_BOX 再縮成 1/10 → 20×25 一格。
+# 縮完 alpha 只留全透明／全不透明（像素畫不要半透明毛邊）；腳底在格子第 24 列、身體中線 x=10、臉的中心 y≈7.6
+SPECIES = ['claude', 'chatgpt', 'gemini', 'deepseek']  # 順序＝vector.ts 的 SPECIES
+MG1 = HERE.parent / 'remote' / 'v2' / 'assets'
+MG1_BOX = (12, 10, 212, 260)
+HEAD_Y = 7.6
+# 每格的來源：'' 正面站、a／b 正面走（左右腳各抬一次）、la／lb 側走（朝左，往右走時整張翻面）、k 背面站
+FRAMES = {'': 'down_stand_0', 'a': 'down_walk_2', 'b': 'down_walk_6', 'la': 'left_walk_2', 'lb': 'left_walk_6', 'k': 'up_stand_0'}
 
 # 自己畫的寵物（2dPig 素材沒有）：跟素材的黑貓、柯基同一種畫法 —— 1 像素 #1a1c2c 描邊、Sweetie 16 色、朝左（往右走時翻面）
 PET_COLORS = {
@@ -231,66 +218,13 @@ def rgb(h: str):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
-# 走路格（素材只有站姿）：'' 站立、a／b 正面左／右腳抬起（那一側的腿少一列）、la／lb 同上再把頭往左偏 1 像素（側走，往右走時整張翻面）
-FRAMES = ['', 'a', 'b', 'la', 'lb', 'k']  # k＝背面：頭換成整片頭髮色（素材沒有背面）
-
-
-def step(crop: Image.Image, leg: int, mid: int, frame: str, head_end: int) -> Image.Image:
-    if not frame:
-        return crop
-    out = crop.copy()
-    src, px = crop.load(), out.load()
-    w, h = crop.size
-    lifted = range(0, mid) if frame.endswith('a') else range(mid, w)
-    for i in lifted:
-        for j in range(leg, h):
-            px[i, j] = src[i, j + 1] if j + 1 < h else (0, 0, 0, 0)
-    if frame.startswith('l'):
-        for j in range(0, head_end):
-            for i in range(w):
-                px[i, j] = src[i + 1, j] if i + 1 < w else (0, 0, 0, 0)
-    return out
-
-
-def back(crop: Image.Image, head_end: int):
-    """頭（上衣以上）的內部塗成頭髮色、外圈留描邊；頭髮色＝第 1～3 列最多的非描邊色"""
-    px = crop.load()
-    w, h = crop.size
-    count = {}
-    for j in range(1, 4):
-        for i in range(w):
-            c = px[i, j]
-            if c[3] and c[:3] != (0x1a, 0x1c, 0x2c):
-                count[c] = count.get(c, 0) + 1
-    hair = max(count, key=count.get)
-    shade = tuple(int(v * 0.7) for v in hair[:3]) + (255,)  # 貼著描邊那圈暗一階，跟同色地毯分得開
-    solid = lambda i, j: 0 <= i < w and 0 <= j < h and px[i, j][3] > 0
-    edge = {(i, j) for j in range(head_end) for i in range(w) if solid(i, j) and not all(solid(i + di, j + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
-    for j in range(head_end):
-        for i in range(w):
-            if solid(i, j):
-                near = any((i + di, j + dj) in edge for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-                px[i, j] = (0x1a, 0x1c, 0x2c, 255) if (i, j) in edge else shade if near else hair
-
-
-def person(src: Image.Image, spec, shirt, frame: str = '') -> Image.Image:
-    (x, y, w, h), mid, (r0, r1), roles, leg = spec
-    crop = src.crop((x, y, x + w, y + h))
-    if shirt:
-        px = crop.load()
-        for j in range(r0, r1 + 1):
-            for i in range(w):
-                r, g, b, a = px[i, j]
-                role = roles.get('%02x%02x%02x' % (r, g, b)) if a else None
-                if role:
-                    px[i, j] = rgb(shirt.get(role, shirt['base'])) + (a,)
-    if frame == 'k':
-        back(crop, r0)
-    else:
-        crop = step(crop, leg, mid, frame, r0)
-    cell = Image.new('RGBA', (CELL_W, CELL_H))
-    cell.alpha_composite(crop, (CELL_W // 2 - mid, CELL_H - h))
-    return cell
+def person(sp: str, frame: str) -> Image.Image:
+    im = Image.open(MG1 / f'full_{sp}_{FRAMES[frame]}.png').convert('RGBA').crop(MG1_BOX)
+    im = im.resize((CELL_W, CELL_H), Image.LANCZOS)
+    a = im.getchannel('A').point(lambda v: 255 if v >= 128 else 0)
+    im.putalpha(a)
+    clear = Image.new('RGBA', im.size)
+    return Image.composite(im, clear, a)
 
 
 def main():
@@ -298,15 +232,15 @@ def main():
     body = src.crop((0, TOP, src.width, src.height))
     recolor_desks(body)
     per_row = src.width // CELL_W
-    cells = [(c, v, f) for v in range(len(SHIRTS)) for c in range(len(PEOPLE)) for f in FRAMES]
+    cells = [(sp, f) for sp in SPECIES for f in FRAMES]
     rows = -(-len(cells) // per_row)
     people = Image.new("RGBA", (src.width, body.height + rows * CELL_H))
     people.alpha_composite(body, (0, 0))
     boxes = {k: (x, y - TOP, w, h) for k, (x, y, w, h) in SPRITES.items()}
-    for n, (c, v, f) in enumerate(cells):
+    for n, (sp, f) in enumerate(cells):
         px, py = (n % per_row) * CELL_W, body.height + (n // per_row) * CELL_H
-        people.alpha_composite(person(src, PEOPLE[c], SHIRTS[v], f), (px, py))
-        boxes[f'p{c}s{v}{f}'] = (px, py, CELL_W, CELL_H)
+        people.alpha_composite(person(sp, f), (px, py))
+        boxes[f'p{sp}{f}'] = (px, py, CELL_W, CELL_H)
     # 寵物、正背面椅接在人物格最後一列的空位後面，放不下就另起一列
     extras = {k: pet_image(v) for k, v in PETS.items()}
     flag = Image.new('RGBA', (len(FLAG_TW[0]), len(FLAG_TW)))
@@ -330,15 +264,16 @@ def main():
         sheet.alpha_composite(im, spots[k])
         boxes[k] = (*spots[k], im.width, im.height)
     out = io.BytesIO()
-    sheet.save(out, 'PNG', optimize=True)
+    # MG1 人物格顏色多：轉 256 色調色盤（像素畫不抖色）再存，base64 才不會變大（簡化畫面整張 Svg 有字數上限）
+    sheet.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(out, 'PNG', optimize=True)
     png = out.getvalue()
     (HERE / 'office-sheet.png').write_bytes(png)
     entries = ',\n'.join(f'  {k}: [{x}, {y}, {w}, {h}]' for k, (x, y, w, h) in boxes.items())
     ts = (
-        '// 由 assets/build_sheet.py 產生，不要手改。素材：2dPig「Pixel Office」（CC0）https://2dpig.itch.io/pixel-office\n'
+        '// 由 assets/build_sheet.py 產生，不要手改。素材：2dPig「Pixel Office」（CC0）https://2dpig.itch.io/pixel-office；人物格是手機版 MG1 人物圖縮圖\n'
         f'export const SHEET_W = {sheet.width}\nexport const SHEET_H = {sheet.height}\n'
-        f'export const PEOPLE = {len(PEOPLE)}\nexport const SHIRTS = {len(SHIRTS)} // 第 0 種原色，倒數第二種 agy，最後一種主管西裝\n'
-        f'export const CELL = {{ w: {CELL_W}, h: {CELL_H}, headX: 10, headY: 8.5 }}\n'
+        f"export const SPECIES = {SPECIES!r} as const // 人物格 p<角色><格>，格見 build_sheet.py 的 FRAMES\n"
+        f'export const CELL = {{ w: {CELL_W}, h: {CELL_H}, headX: 10, headY: {HEAD_Y} }}\n'
         f'export const SPRITES = {{\n{entries},\n}} as const\n'
         'export type SpriteId = keyof typeof SPRITES\n'
         f"export const SHEET_PNG = '{base64.b64encode(png).decode()}'\n"

@@ -10,7 +10,7 @@
 <sub>Claude Desktop 畫面。★ 是主管：★willy、★jacky 是頂層主管，坐主管室；★dev 是**第 2 層的部門主管**，不進主管室，坐在自己的「TEAM dev」區第一個位子帶小隊。research、wengpun 是 Antigravity（G）。</sub>
 
 - **看得到大家在做什麼**：打字、讀檔、思考、出錯、等你核准，一眼看出
-- **多 session 協作**：一個 skill `team`，負責分主管和員工、派工、開會
+- **多 session 協作**：一個 skill `team`，負責分主管和員工、派工、討論出方案（開會流程）
 - **跨家 AI 協作**：Antigravity CLI（agy）的對話也會出現在辦公室，名牌帶藍紫色 **G** 徽章，跟 Claude 互相寄信；Codex CLI 的對話帶綠色 **X** 徽章，跟 Claude 雙向傳話（閒置的 Codex 會馬上回）
 - **人在外面也能管**：接上 Cloudflare 或 Tailscale，手機隨時看辦公室、對任一個 session 下指令
 
@@ -109,11 +109,7 @@ claude plugin update pixel-office@pixel-office
 
 ### 開會
 
-說「開會」，讓幾個 session 討論出一個方案；被點名的人會走進會議室坐下，散會再走回座位。
-
-<img src="docs/meeting.png" alt="開會：dev、impl、test、pm 與 agy 的 research 坐進會議室，TEAM dev 的座位空出來" width="720">
-
-<sub>被點名的 5 位（含部門主管 ★dev 和 Antigravity 的 research）坐進會議室，TEAM dev 的座位空著；沒被點名的照常在座位上工作。</sub>
+說「開會」，讓幾個 session 照 skill `team` 的 `meet.md` 討論出一個方案。辦公室畫面不顯示開會（2026-11-27 起拿掉了會議室走路、協作桌開會）。
 
 ## 更多
 

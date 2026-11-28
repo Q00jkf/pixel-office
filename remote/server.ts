@@ -5,10 +5,11 @@
 //   "owners": ["a@x", "b@y"]                         多放行幾個 Access 登入的 email
 //   "configDirs": ["/Users/me/.claude-work"]          只顯示、只能指揮這幾套設定（CLAUDE_CONFIG_DIR）的 Claude 對話；沒寫＝全部。Codex、agy 不受限；可寫 ~/…（0.63.60 起展開）
 //   "hireDirs": [{ "name": "知識庫", "path": "/Users/me/kb" }]   招聘新員工時可選的上班地點；沒寫＝家目錄
-// 環境變數：PO_CONFIG 換設定檔名（例：remote-office2.json，同一支程式開第二間辦公室）；PO_PORT 蓋過設定檔的 port（測試用）
+// 環境變數：PO_CONFIG 換設定檔名（例：remote-2.json，同一支程式開第二間辦公室）；PO_PORT 蓋過設定檔的 port（測試用）
 // 畫面（v2）：page.html＋v2/scene.js 用 v2/assets/ 的圖畫辦公室（上方協作區、下方辦公區、四種角色全身圖）；
 //   座位與協作桌在 office.ts、人事室（招聘、換模型、解雇、排班、完整對話…）在 hr.ts；/scene.svg（向量圖）照舊提供
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { AgyInboxWatch, WAKE_EVERY_MS, wakeAgy } from './agyWake'
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -17,16 +18,19 @@ import { MIN_ROWS, assignSeats, isDeptLead, layout, setSpread, shownName } from 
 import { STALE_MS, parseStatus } from '../hooks/status'
 import { drawVector, sameNameNumbers, vectorSvg } from '../hooks/vector'
 import { accessKeys, verifyAccessJwt, type KeySource } from './access'
-import { accessShouldLog, BROWSER_COOKIE, BrowserLogin, devMode, gate, gateClass, highRisk, hostOk, keyMatches, loadLocalKey, rotateLog } from './gate'
+import { ACCESS_LOG_MAX, accessShouldLog, devMode, gate, gateClass, highRisk, hostOk, keyMatches, loadLocalKey, BROWSER_COOKIE, BROWSER_SESSION_MS, browserCookie, BrowserLogin, rotateLog } from './gate'
+import { realAppend, realRotateFs, recentAllows, rotateLog as rotateGuarded, shrinkAlert, type LogSeen, type RotateFs } from './logGuard'
+import { sendWarn, verWarn, type VerWarn } from '../hooks/pluginVer'
+import { AUTO_OFF, autoEntry, autoExcluded, autoKnownTool, autoOn, autoPick, parseAutoAllow, setAutoAllow, type AutoAllow, type AutoSource } from './autoAllow'
 import { APPROVE_COOLDOWN_MS, approveChatLine, approveLog, phoneOffCard, phoneOffWhy, claudeApproval, claudeDecision, codexApproval, codexPress, codexPrompt, parseSlip, phoneBeat, type ApprovalInfo } from './approve'
-import { CXP_ORDER_MAX_KEEP_MS, planCxpOrders, sessionListCache, type SessionList, closeCodexHelper, codexStarted, launchOwner, launchState, codexCtl, codexFire, codexKey, codexModel, codexModels, codexProc, hireCodex, stuckView, pressStuck, writeOrder, pendingOrder, takesOrders, EFFORTS, PERMS, CODEX_EFFORTS, CODEX_PERMS, ctlGet, codexSettings, codexEffortsOf, withPane, appTabOf, pidAlive, pidStart, codexToApp, codexToTmux, READONLY_TEXT, codexAway, codexHandoffs, rememberPlates, codexSession, underHome, paneFor, spawnBounded, inAppOf, settlePending, setEffort, setPerm, codexEffort, codexPerm, codexCap, agyCap, codexLineItems, codexTranscript, pageChat, daysText, CODEX_WIN_TEXT, spawnSyncW, summonRole, agyInstalled, agyModels, agyByLaunch, AGY_PERMS, codexInstalled, LAUNCH_PREFIX, closeSession, hookSkipOf, EXT_TIMEOUT_MS, MODELS, chatOf, editShift, fire, hire, hrOf, initHr, pressKey, profileOf, setModel, shifts, staffing, startShiftClock } from './hr'
+import { CXP_ORDER_MAX_KEEP_MS, planCxpOrders, sessionListCache, type SessionList, closeCodexHelper, codexStarted, launchOwner, launchState, codexCtl, codexFire, codexKey, codexModel, codexModels, codexProc, hireCodex, stuckView, pressStuck, writeOrder, pendingOrder, takesOrders, EFFORTS, PERMS, CODEX_EFFORTS, CODEX_PERMS, ctlGet, codexSettings, codexEffortsOf, withPane, appTabOf, pidAlive, pidStart, codexToApp, codexToTmux, READONLY_TEXT, tmuxRun, tmuxReadonly, confirmScreen, codexAway, codexHandoffs, rememberPlates, codexSession, underHome, paneFor, spawnBounded, inAppOf, settlePending, setEffort, setPerm, codexEffort, codexPerm, codexCap, agyCap, agyFire, agyKey, agyLineItems, agyPluginVersion, agyPythonGone, agyProc, agySelfAuto, agyTranscript, hireAgy, codexLineItems, codexTranscript, pageChat, daysText, EXT_TIMEOUT_MS, MODELS, chatOf, editShift, fire, hire, hrOf, initHr, pressKey, profileOf, setModel, shifts, staffing, startShiftClock, MEET_GONE, shiftGone, CODEX_WIN_TEXT, spawnSyncW, summonRole, agyInstalled, agyModels, agyByLaunch, AGY_PERMS, codexInstalled, LAUNCH_PREFIX, closeSession, hookSkipOf } from './hr'
 import { v2PanelSvg } from '../hooks/v2panel'
 import { answerAsk, helperView, initHelpers, keepHelper, startHelperClock, type HelperDeps } from './helpers'
 import { tickAppTabs, loadTabs, resetAppTabs } from './apptabs'
 import { teamPreview, teamUp, type TeamDeps, type TeamPerson } from './teamup'
-import { endMeeting, initMeetings, meetingResult, meetingView, startMeeting, tickMeetings } from './meeting'
 import { answerHandover, handovers as handoverList, handoverView, initHandover, startHandover, tickHandovers, type Handover } from './handover'
-import { CHAT_KEEP_MS, CHAT_TEXT_MAX, chatTables, TASK_KEEP_MS, parseTask, taskCard, type PartState, adminBrief, latestCheckpoints, mdSections, suggestAdmin, tableRows, officeFor, assign, atTable, chatDir, chatFile, chinesePlates, parseChat, type ChatEntry, demoPeople, editTables, emptyStore, moveSeat, parseStore, pinSeat, retarget, unpin, species, tableLabel, tablesOut, type HandoverHint, type Store } from '../hooks/officeV2'
+import { autoByPC, moveHire, promotePin, recordHire } from '../hooks/officeV2'
+import { CHAT_KEEP_MS, CHAT_TEXT_MAX, chatTables, atGroup, mainTable, TASK_KEEP_MS, parseTask, taskCard, type PartState, adminBrief, latestCheckpoints, mdSections, suggestAdmin, tableRows, officeFor, assign, atTable, chatDir, chatFile, chinesePlates, parseChat, type ChatEntry, demoPeople, editTables, TABLE_SIZES, emptyStore, moveSeat, parseStore, pinSeat, retarget, unpin, species, tableLabel, tablesOut, type HandoverHint, type Store } from '../hooks/officeV2'
 
 const BASE = join(homedir(), '.claude', 'pixel-office')
 const SESSIONS = join(BASE, 'sessions')
@@ -107,19 +111,6 @@ export function crew(now = Date.now()): { people: (Coworker & { code: string })[
   return { people, oneshots: found.filter(c => c.oneshot) }
 }
 
-function meeting(now: number, people: (Coworker & { code?: string })[]): { meeting: boolean; attendees: string[] } {
-  try {
-    const j = JSON.parse(readFileSync(join(BASE, 'meeting.json'), 'utf8'))
-    const named: string[] = Array.isArray(j.participants) ? j.participants.filter((x: unknown) => typeof x === 'string') : []
-    // 會議名單可能寫舊名牌：換成中文名牌後補上新的那個
-    const who = [...named, ...people.filter(c => c.code && named.includes(c.code)).map(c => c.name)]
-    const on = now < (Number(j.until) || 0) && (named.length === 0 || people.some(c => who.includes(c.agent ?? '') || who.includes(c.name)))
-    return { meeting: on, attendees: who }
-  } catch {
-    return { meeting: false, attendees: [] }
-  }
-}
-
 let seats: ReturnType<typeof assignSeats> | undefined
 let seatKey = ''
 let box = { w: 64, h: 128 } // 上一張圖的 viewBox，給點人換算座標
@@ -149,13 +140,12 @@ export function sceneSvg(w: number, aspect: number, now = Date.now()): string {
   const width = Math.max(48, Math.min(112, Math.round(w)))
   const { people, oneshots } = crew(now)
   const rows = phoneRows(width, aspect, people)
-  const m = meeting(now, people)
   box = { w: width, h: rows * 2 }
   const key = `${width}x${rows}`
   if (key !== seatKey) seats = undefined // 版面變了座位重排
   seatKey = key
   setSpread(true)
-  seats = assignSeats(people, width, rows, seats, m.meeting, m.attendees)
+  seats = assignSeats(people, width, rows, seats)
   const by = new Map<string, number>()
   for (const c of oneshots) {
     const k = c.label ? c.label.split('-')[0] || c.label : 'one-shot'
@@ -164,7 +154,7 @@ export function sceneSvg(w: number, aspect: number, now = Date.now()): string {
   const t = new Date(now)
   const clock = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
   const queue = people.filter(c => c.mode === 'waiting').sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).map(c => c.id)
-  const v = drawVector(people, Math.floor(now / 250), width, rows, [], seats, { ...m, queue, clock, oneshots: [...by].map(([label, n]) => ({ label, n })) })
+  const v = drawVector(people, Math.floor(now / 250), width, rows, [], seats, { queue, clock, oneshots: [...by].map(([label, n]) => ({ label, n })) })
   return vectorSvg(v)
 }
 
@@ -191,11 +181,20 @@ export function saveDeletedTable(snap: NonNullable<ReturnType<typeof tableSnapsh
   const f = deletedFile()
   try { appendFileSync(f, JSON.stringify({ at: now, ...snap }) + '\n', { mode: 0o600 }); chmodSync(f, 0o600) } catch {}
 }
-const office = () => (store ??= parseStore(existsSync(officeFile()) ? readFileSync(officeFile(), 'utf8') : undefined))
+let storeFile: string | undefined
+// 座位表快取照檔案路徑（0.64.1）：port 換了（測試裡改 PO_PORT）就重讀，不沿用別的 port 的那份（測試員 0.64.0 審查：hire 測試跨檔失敗）
+const office = () => {
+  const f = officeFile()
+  if (store && storeFile === f) return store
+  storeFile = f
+  return (store = parseStore(existsSync(f) ? readFileSync(f, 'utf8') : undefined))
+}
+/** 測試用：丟掉座位表快取 */
+export const _resetStore = () => { store = undefined; storeFile = undefined }
 const saveStore = (file: string, S: Store) => writeFileSync(file, JSON.stringify(S, null, 1))
 const DEMO_AT = Date.now() // 示意資料裡要穩定的時間（伺服器啟動時）
 const demoStores = new Map<number, Store>() // 示意模式：只放在記憶體，伺服器重開就回到預設
-const demoStore = (n: number) => { let S = demoStores.get(n); if (!S) demoStores.set(n, (S = emptyStore())); return S }
+const demoStore = (n: number, big = 0) => { const k = big ? -1000 * big - n : n; let S = demoStores.get(k); if (!S) demoStores.set(k, (S = emptyStore())); return S } // bigteam 另一份（0.65.15）
 
 /** Codex 能不能從手機操作（開在 tmux）：要跑 tmux／ps，10 秒算一次 */
 const capSeen = new Map<string, { v: ReturnType<typeof codexCap>; at: number }>()
@@ -207,6 +206,19 @@ function codexCapCached(id: string, now: number) {
   return v
 }
 /** ctl 跟 can 用同一次探測（0.63.21，複驗 B：分開探可能一個說能、一個說不能） */
+/**
+ * agy 的名冊欄位（0.65.0）：能做什麼（tmux 開的能打斷、解雇）、surface（app＝Gemini App）、agyAuto（agy 本身設定為自動執行，⚡；只帶布林）、
+ * agyOld（它載入的 agy 外掛跟 repo 版號不同：請使用者重跑 install）、agyPyGone（0.65.1：install 寫進外掛的 python 不在了，hook 全失效：請重跑 install）
+ */
+const agyCapSeen = new Map<string, { v: ReturnType<typeof agyCap>; at: number }>()
+function agyInfo(c: { id: string; surface?: string; agyVer?: string }, now: number) {
+  let hit = agyCapSeen.get(c.id)
+  if (!hit || now - hit.at >= 10e3) { hit = { v: agyCap(c.id), at: now }; agyCapSeen.set(c.id, hit) }
+  const repo = agyPluginVersion()
+  const wake = agyWatch.lastOf(c.id.replace(/^agy-/, '')) // 叫醒 agy：上次叫醒的時間與結果（只有時間和原因，不放內容）
+  return { ...hit.v, ...(c.surface ? { surface: c.surface } : {}), agyAuto: agySelfAuto(), ...(repo && c.agyVer !== repo ? { agyOld: true } : {}), ...(agyPythonGone() ? { agyPyGone: true } : {}), ...(wake ? { wake } : {}) }
+}
+
 function codexCtlCached(id: string, now: number): boolean {
   return codexCapCached(id, now).can.key
 }
@@ -214,21 +226,37 @@ function codexCtlCached(id: string, now: number): boolean {
 /**
  * 手機招的 Codex（0.62.20）：招的時候還不知道它的 id，座位先釘在暫代 id（cxp-xxxxxxxx＝tmux po-cxp-xxxxxxxx）；
  * 它登記成 codex-<thread> 後，看它開在哪個 tmux，把座位換過去。暫代的超過 10 分鐘沒人來就放掉
+ * 0.65.6（測試員審查）：沒帶座位招的（seat none）沒有釘選，只有招聘紀錄（S.hired 的 cxp-／agp-）；一樣照 tmux 對到正式 id，把紀錄搬過去。
+ * 10 分鐘沒人來，釘選和紀錄一起放掉。tmuxOf 給測試換用（預設照 codexProc／agyProc 的 tmuxSession）
  */
 const cxpSeen = new Map<string, number>()
 let cxpCheck = 0
-export function resolveCodexPins(S: Store, people: { id: string; kind?: string }[], now = Date.now()): void {
-  const pend = Object.keys(S.pins).filter(k => k.startsWith('cxp-'))
+const isTmpId = (k: string) => k.startsWith('cxp-') || k.startsWith('agp-')
+export function resolveCodexPins(S: Store, people: { id: string; kind?: string }[], now = Date.now(), tmuxOf: (kind: 'codex' | 'agy', id: string) => string | undefined = (kind, id) => (kind === 'agy' ? agyProc(id) : codexProc(id))?.tmuxSession): void {
+  const pend = [...new Set([...Object.keys(S.pins), ...Object.keys(S.hired ?? {})].filter(isTmpId))]
   if (!pend.length || now - cxpCheck < 3000) return
   cxpCheck = now
   let dirty = false
   for (const k of pend) {
     if (!cxpSeen.has(k)) cxpSeen.set(k, now)
-    const hit = people.find(p => p.kind === 'codex' && !S.pins[p.id] && codexProc(p.id)?.tmuxSession === `po-${k}`)
-    if (hit) { pinSeat(S, hit.id, S.pins[k], 'hire', now); unpin(S, k); cxpSeen.delete(k); dirty = true } // 轉正：招聘的釘選，記 hire（0.63.58）
-    else if (now - cxpSeen.get(k)! > 10 * 60e3) { unpin(S, k); cxpSeen.delete(k); dirty = true }
+    const pinned = !!S.pins[k], kind = k.startsWith('agp-') ? 'agy' : 'codex'
+    // agp-（0.65.0）：從辦公室招的 agy，登記成 agy-<對話id> 後一樣看它開在哪個 tmux
+    const hit = people.find(p => p.kind === kind && (pinned ? !S.pins[p.id] : !S.hired?.[p.id]) && tmuxOf(kind, p.id) === `po-${k}`)
+    if (hit) { if (pinned) promotePin(S, k, hit.id, now); else moveHire(S, k, hit.id); cxpSeen.delete(k); dirty = true } // 轉正：招聘的釘選，記 hire（0.63.58）；招聘紀錄跟著搬（0.65.6）
+    else if (now - cxpSeen.get(k)! > 10 * 60e3) { if (pinned) unpin(S, k); dropHire(S, k); cxpSeen.delete(k); dirty = true }
   }
   if (dirty) try { saveStore(officeFile(), S) } catch {}
+}
+/** 暫代 id 的招聘紀錄放掉（10 分鐘沒人來、或 Codex／agy 一開就結束，測試員 0.65.6 審查建議） */
+function dropHire(S: Store, k: string): boolean {
+  if (!S.hired?.[k]) return false
+  delete S.hired[k]
+  return true
+}
+/** /hire 的 Codex／agy 一開就結束：暫代 id 的招聘紀錄立刻刪掉（座位釘選照舊等 10 分鐘放掉） */
+function dropFailedHire(tmp: string) {
+  const S = office()
+  if (dropHire(S, tmp)) try { saveStore(officeFile(), S) } catch {}
 }
 
 /**
@@ -345,14 +373,16 @@ export function approveResult(q: URLSearchParams, now = Date.now()) {
 /**
  * 每次按都記一筆（D-1，0.63.53）：完整內容只進 approve-log.jsonl（0600）；那位坐在協作桌時，桌聊只寫誰、工具、允許／拒絕（不帶指令，同桌的 AI 讀得到）
  */
-function logApprove(who: { id: string; plate: string; seat?: string }, info: { tool: string; desc: string }, key: 'allow' | 'deny', reason: string, now: number) {
+function logApprove(who: { id: string; plate: string; seat?: string }, info: { tool: string; desc: string }, key: 'allow' | 'deny', reason: string, now: number, via: 'phone' | 'key' = 'phone') {
   const f = join(BASE, 'approve-log.jsonl')
-  try { appendFileSync(f, JSON.stringify({ at: now, id: who.id, text: approveLog(who.plate, info, key, reason) }) + '\n', { mode: 0o600 }); chmodSync(f, 0o600) } catch {}
+  // 0.64.1：本機金鑰按的（電腦面板或本機程式）記成 🔑 本機程式，跟手機分開；只在建檔時給 0600，之後只附加（設了 uappnd 也寫得進去，顧問條件 3）
+  const text = approveLog(who.plate, info, key, reason).replace(/^📱 手機/, via === 'key' ? '🔑 本機程式' : '📱 手機')
+  try { realAppend.append(f, JSON.stringify({ at: now, id: who.id, text, via })) } catch {}
   const t = /^t(\d+)\./.exec(who.seat ?? '')?.[1]
-  if (t) logChat(Number(t), { at: now, from: { name: '📱 手機' }, to: { id: who.id, name: who.plate }, text: approveChatLine(who.plate, info.tool, key) }, now)
+  if (t) logChat(Number(t), { at: now, from: { name: via === 'key' ? '🔑 本機程式' : '📱 手機' }, to: { id: who.id, name: who.plate }, text: approveChatLine(who.plate, info.tool, key) }, now)
 }
 /** POST /approve { id, key:'allow'|'deny', nonce, reason? } */
-export async function approveAt(b: any, now = Date.now()): Promise<{ ok: boolean; text: string }> {
+export async function approveAt(b: any, now = Date.now(), via: 'phone' | 'key' = 'phone'): Promise<{ ok: boolean; text: string }> {
   const id = String(b?.id ?? '')
   const r = roster(now)
   const who = r.people.find((p: any) => p.id === id) as any
@@ -369,7 +399,7 @@ export async function approveAt(b: any, now = Date.now()): Promise<{ ok: boolean
     if ('error' in d) return { ok: false, text: d.error }
     const w = d.write as { session: string; toolUseId: string; nonce: string }
     phoneDecisions.set(decisionKey(w.session, w.toolUseId, w.nonce), { ...d.write, at: now }) // 記憶體（A-3）
-    logApprove(who, info, key, reason, now)
+    logApprove(who, info, key, reason, now, via)
     return { ok: true, text: d.text }
   }
   // Codex：按之前重抓畫面，還是同一張才送；只送 y（允許）或 Esc（拒絕）（codexPress，remote/approve.ts）
@@ -385,7 +415,7 @@ export async function approveAt(b: any, now = Date.now()): Promise<{ ok: boolean
     sleep: ms => Bun.sleep(ms),
   })
   promptSeen.delete(pane)
-  if (pr.sent) logApprove(who, info, key, reason, now)
+  if (pr.sent) logApprove(who, info, key, reason, now, via)
   if (pr.sent && key === 'deny' && reason) await deliverAsync(id, `📱 拒絕原因：${reason}`).catch(() => undefined)
   if (!pr.ok) return { ok: false, text: pr.text === 'READONLY' ? READONLY_TEXT : pr.text }
   return { ok: true, text: key === 'allow' ? `✅ 替 ${who.plate} 按了「Yes, proceed」` : `🚫 替 ${who.plate} 拒絕了${reason ? `，原因已傳給它` : ''}` }
@@ -404,19 +434,127 @@ export function capsOf(p: { kind?: string; src?: string; can?: Record<string, bo
     photo: !appCx,
     interrupt: !!can.key,
     cfg: !!(can.model || can.effort || can.perm),
-    keys: !!can.key,
+    keys: !!can.key && p.kind !== 'agy', // agy 只能打斷（Esc），沒有整理記憶／新對話
     approve: false,
     handoff: p.kind === 'codex' ? (can.handoffApp ? 'toApp' as const : can.handoffTmux ? 'toBg' as const : null) : null,
   }
 }
+
+
+// ---------- 紀錄檔保護（0.64.1，設計稿第 5 節）----------
+// 伺服器啟動時對 access-log、approve-log 設 chflags uappnd（只能附加；同使用者能解除，但多一道明顯的動作），
+// 啟動時與每 10 分鐘記下大小和 inode（log-sizes-<port>.json），同一個 inode 變小、或 inode 換了但不是我們換的檔 → alerts（面板與手機顯示，按「知道了」才消失）
+let guardOn = false
+const guardFs: RotateFs = { ...realRotateFs, setAppendOnly: (f, on) => { if (guardOn) realRotateFs.setAppendOnly(f, on) } }
+let lastRotate = 0
+const alerts: { id: string; at: number; text: string }[] = []
+function pushAlert(text: string, now = Date.now()) {
+  if (alerts.some(a => a.text === text)) return
+  alerts.push({ id: crypto.randomUUID().slice(0, 8), at: now, text })
+  if (alerts.length > 20) alerts.splice(0, alerts.length - 20)
+}
+export const alertsView = () => alerts.map(a => ({ ...a }))
+export function ackAlert(id: string): { ok: boolean; text: string } {
+  const i = alerts.findIndex(a => a.id === id || id === '*')
+  if (i < 0) return { ok: false, text: '沒有這則告警' }
+  if (id === '*') alerts.length = 0; else alerts.splice(i, 1)
+  return { ok: true, text: '知道了' }
+}
+const guardedLogs = () => [['access-log', gatePatch?.log ?? join(BASE, 'access-log.jsonl')], ['approve-log', approveLogFile()]] as const
+const sizesFile = () => join(BASE, `log-sizes-${config().port}.json`)
+/** 比對上次記的大小和 inode，然後記下這次的（只有伺服器真的在跑時呼叫） */
+export function checkLogs(now = Date.now()) {
+  let prev: Record<string, LogSeen> = {}
+  try { prev = JSON.parse(readFileSync(sizesFile(), 'utf8')) } catch {}
+  const cur: Record<string, LogSeen> = {}
+  for (const [name, f] of guardedLogs()) {
+    let seen: LogSeen | undefined
+    try { const st = statSync(f); seen = { size: st.size, ino: st.ino, at: now } } catch {}
+    const a = shrinkAlert(name, prev[name], seen, lastRotate || undefined)
+    if (a) pushAlert(a, now)
+    if (seen) cur[name] = seen
+  }
+  try { writeFileSync(sizesFile(), JSON.stringify(cur), { mode: 0o600 }) } catch {}
+}
+/** 啟動時：兩個紀錄檔不在就建（0600），設 uappnd，比對大小 */
+export function startLogGuard() {
+  guardOn = true
+  for (const [, f] of guardedLogs()) {
+    try { if (!existsSync(f)) realAppend.append(f, JSON.stringify({ at: Date.now(), kind: 'created' })) } catch {}
+    try { guardFs.setAppendOnly(f, true) } catch (e) { pushAlert(`紀錄檔沒辦法設成只能附加：${String((e as Error)?.message ?? e).slice(0, 120)}`) }
+  }
+  checkLogs()
+  setInterval(() => { try { checkLogs() } catch {} }, 10 * 60e3)
+}
+
+// ---------- 自動允許（0.64.1，設計稿 team-v2/電腦版-0.64.1-設計-2026-11-26.md 第 3 節）----------
+// 設定存在 auto-allow-<port>.json；預設關，讀不到或壞掉一律當關（fail closed）。改設定走 POST /auto-allow，每次記 access-log 與 approve-log，
+// /state.json 帶 autoAllow、autoChanges（最近 10 筆），面板與手機跳 toast、掛橫幅。
+// 伺服器只替「tmux 裡卡在確認畫面」的人（stuck）自動按：autoPick 只選一次性允許、排除清單照用、pressStuck 送鍵前重抓畫面比對（顧問條件 1）。
+// Claude 的權限詢問由那個 session 的外掛自己問 GET /auto-allow（外掛的等待端），伺服器不碰。
+const autoFile = () => join(BASE, `auto-allow-${config().port}.json`)
+let autoCache: { at: number; v: AutoAllow } | undefined
+export function autoAllowNow(now = Date.now()): AutoAllow {
+  if (autoCache && now - autoCache.at < 1000) return autoCache.v
+  let v = AUTO_OFF
+  try { v = parseAutoAllow(readFileSync(autoFile(), 'utf8')) } catch {}
+  autoCache = { at: now, v }
+  return v
+}
+const autoChanges: { at: number; target: string; on: boolean; by: AutoSource }[] = []
+const approveLogFile = () => join(BASE, 'approve-log.jsonl')
+export function changeAutoAllow(b: any, by: AutoSource, now = Date.now()): { ok: boolean; text: string } {
+  const r = setAutoAllow(autoAllowNow(now), { id: typeof b?.id === 'string' ? b.id : undefined, all: b?.all === true, on: b?.on }, by, now)
+  if ('error' in r) return { ok: false, text: r.error }
+  try { writeFileSync(autoFile(), JSON.stringify(r.next, null, 1), { mode: 0o600 }) } catch { return { ok: false, text: '自動允許設定寫不進去' } }
+  autoCache = { at: now, v: r.next }
+  autoChanges.push(r.change)
+  if (autoChanges.length > 10) autoChanges.splice(0, autoChanges.length - 10)
+  try { realAppend.append(approveLogFile(), JSON.stringify({ at: now, kind: 'auto-setting', target: r.change.target, on: r.change.on, by })) } catch {}
+  return { ok: true, text: `${r.change.target === '*' ? '全部' : '這位'}的自動允許${r.change.on ? '開了' : '關了'}` }
+}
+export const autoView = (now = Date.now()) => { const v = autoAllowNow(now); return { all: v.all, ids: Object.keys(v.ids) } }
+export const autoChangesView = () => autoChanges.map(c => ({ ...c }))
+/** 測試用 */
+export const _autoReset = () => { autoCache = undefined; autoChanges.length = 0; autoPressed.clear() }
+// 已經自動按過的確認畫面（session＋標題＋選項的指紋）：同一張只按一次
+const autoPressed = new Set<string>()
+let autoBusy = false
+/** roster 時順手跑：開著自動允許的人卡在確認畫面，就替他選一次性允許（背景跑、不擋 roster） */
+/** 送鍵前對重抓的畫面檢查（只在記憶體裡比對，不存、不送出）：stuck 的標題只是「權限確認」，工具和指令在畫面裡——
+ * 沒見過的工具不按（白名單）；排除清單比中不按 */
+export const autoRefuse = (screen: string): string | undefined =>
+  !autoKnownTool(screen) ? '沒見過的工具：照常等人按' : autoExcluded('Bash', screen) ? '排除清單：照常等人按' : undefined
+export function autoTick(now = Date.now(), press: (id: string, opt: string) => Promise<{ ok: boolean; text: string }> = (id, opt) => pressStuck(id, opt, undefined, autoRefuse)): void {
+  if (autoBusy) return
+  const v = autoAllowNow(now)
+  if (!v.all && !Object.keys(v.ids).length) return
+  for (const s of stuckView()) {
+    if (!autoOn(v, s.id)) continue
+    const fp = JSON.stringify([s.session, s.title, s.options.map(o => o.label)])
+    if (autoPressed.has(fp)) continue
+    if (autoExcluded('Bash', s.title)) { autoPressed.add(fp); continue } // 排除清單：照常等使用者
+    const pick = autoPick(s.options, s.title)
+    if (!pick) { autoPressed.add(fp); continue } // 只有「不再詢問／永久」這類、或信任資料夾：不自動按
+    autoPressed.add(fp)
+    autoBusy = true
+    void press(s.id, pick.id).then(r => {
+      if (r.ok) try { realAppend.append(approveLogFile(), autoEntry({ at: Date.now(), id: s.id, name: s.name, tool: 'stuck', text: s.title, how: 'stuck', pick: pick.label })) } catch {}
+    }).catch(() => undefined).finally(() => { autoBusy = false })
+    return // 一次只按一個
+  }
+}
+
 export function roster(now = Date.now()) {
   const { people, oneshots } = crew(now)
+  try { autoTick(now) } catch {}
   const list = seatList(people).map(({ c, p }) => {
     const at = seats?.get(c.id)?.stand
     const o = {
       ...p,
       ver: c.ver, // 外掛載入的版號（0.63.25：手機看得到誰還沒換新版）
-      cmd: commandState(c.id, now),
+      ...((w => (w ? { verWarn: w } : {}))(verWarnOf(c))), // 0.65.1：外掛太舊（old＝比伺服器舊、bad＝已知有問題）
+      cmd: commandState(c.id, now, sendWarn(verWarnOf(c))),
       reply: lastReply(c.id),
       mode: c.mode,
       modeText: MODE_TEXT[c.mode] ?? c.mode,
@@ -435,8 +573,9 @@ export function roster(now = Date.now()) {
       y: at?.y,
       staff: true,
       species: species(c),
-      ...(c.kind ? { host: c.kind, ...(c.kind === 'codex' ? { ctl: codexCtlCached(c.id, now), ...codexMode(c.id), ...codexCapCached(c.id, now) } : agyCap) } : hrOf(c.id, now)),
+      ...(c.kind ? { host: c.kind, ...(c.kind === 'codex' ? { ctl: codexCtlCached(c.id, now), ...codexMode(c.id), ...codexCapCached(c.id, now) } : agyInfo(c, now)) } : hrOf(c.id, now)),
     }
+    if (autoByPC(office(), o as any)) (o as any).autoByPC = true // 0.65.6：電腦（本機金鑰）招的、招聘時和現在都是自動模式；狀態卡寫一行
     const approvalInfo = approvalInfoOf(c, o as any, now) // 辦公室裡按允許（0.63.51）
     const caps = capsOf(o as any)
     return { ...o, caps: { ...caps, approve: !!approvalInfo?.options.length }, ...(approvalInfo ? { approvalInfo } : {}) } // 手機能做什麼（0.63.50）
@@ -467,16 +606,18 @@ export function roster(now = Date.now()) {
       // 主管關掉 App 分頁被解雇（0.63.24）：這桌標「缺主管」直到有新主管，不管幾個人（桌牌原本 4 人以上才標）
       if (tb?.bossLeft && boss) { delete tb.bossLeft; bossBack = true }
       const bossLeft = !!tb?.bossLeft && !boss
-      return { ...t, ...(adminOn ? { admin: tb!.admin } : {}), ...(bossLeft ? { noBoss: true } : {}), suggestAdmin: suggestAdmin((t as any).count ?? 0, adminOn), decide: decideCount(t.id, boss?.id, now), tasks: activeTasks(t.id, boss, now) }
+      return { ...t, ...(adminOn ? { admin: tb!.admin } : {}), ...(bossLeft ? { noBoss: true } : {}), suggestAdmin: !('splitOf' in t) && suggestAdmin((t as any).count ?? 0, adminOn), decide: decideCount(t.id, boss?.id, now), tasks: activeTasks(t.id, boss, now) }
     }),
-    shifts: shifts().map(x => ({ sid: x.sid, name: x.who.name, id: x.who.id, time: x.time, days: x.days, dow: x.dow, daysText: daysText(x), table: x.table, action: x.action, text: x.text, on: x.on, last: x.last })),
+    shifts: shifts().map(x => ({ sid: x.sid, name: x.who.name, id: x.who.id, time: x.time, days: x.days, dow: x.dow, daysText: daysText(x), table: x.table, action: x.action, text: x.text, on: x.on && !shiftGone(x), ...(shiftGone(x) ? { gone: MEET_GONE } : {}), last: x.last })),
     models: MODELS,
     codexModels: codexModels(),
     efforts: EFFORTS, perms: PERMS, codexEfforts: CODEX_EFFORTS, codexPerms: CODEX_PERMS, // 投入程度＋模式（0.63.9）
+    tableSizes: TABLE_SIZES, // 0.65.2：協作桌人數選項（V2_TABLES 的 ctable<N>），手機與面板都讀這份
     hireDirs: cfg.hireDirs.map(d => ({ name: d.name, path: d.path, ...(d.default ? { default: true } : {}) })),
     ...(process.platform === 'win32' && !codexInstalled() ? { noCodexHire: '這台電腦沒有 codex 指令（先裝 Codex CLI）' } : {}), // Windows 招聘 Codex（0.64.6；原本一律不行）
     ...(process.platform === 'win32' ? { hireWin: true, ...(codexInstalled() ? { codexSummon: true } : {}) } : {}), // Windows：Codex 開成視窗、叫角色可以選 Codex（0.64.6）
-    ...(agyInstalled() ? { agyHire: true, agyModels: agyModels(), agyPerms: AGY_PERMS } : {}), // 招聘、叫角色可以選 agy（0.64.5，只有 Windows）
+    // 招聘可以選 agy：Windows 看有沒有裝（0.64.5，開成視窗、可選模型與模式）；Mac／Linux 照舊一律給（0.65.0，開在 tmux，照 agy 自己的設定，沒有模型、模式可選）
+    ...(agyInstalled() ? { agyHire: true, agyModels: agyModels(), agyPerms: AGY_PERMS } : process.platform !== 'win32' ? { agyHire: true } : {}),
   }
   if (bossBack) try { saveStore(officeFile(), S) } catch {}
   return out
@@ -485,7 +626,7 @@ export function roster(now = Date.now()) {
 // ---------- 桌子聊天室（第 12 項）：chat/<port>/t<桌號>/ 一則一檔；30 天前的刪掉，桌子不在了整個資料夾刪掉 ----------
 const chatBase = () => join(BASE, 'chat', String(config().port))
 function logChat(tableId: number, e: ChatEntry, now = Date.now(), name = chatFile(now, crypto.randomUUID().slice(0, 8))): boolean {
-  const d = chatDir(BASE, config().port, tableId)
+  const d = chatDir(BASE, config().port, mainTable(office().tables, tableId)) // 分桌記到主桌的聊天室（0.65.15 顧問 D3）
   try { mkdirSync(d, { recursive: true }); writeFileSync(join(d, name), JSON.stringify({ ...e, text: e.text.slice(0, CHAT_TEXT_MAX) })); return true } catch { return false }
 }
 /**
@@ -524,7 +665,7 @@ export function drainChatOutbox(list: { id: string; plate: string; agent?: strin
     const from = who(e.from), to = who(e.to)
     let hold = outboxHold.get(f)
     // 寫檔之前就固定（最後複驗第 3 項追加）：只寫成一桌、或第一次寫失敗，重試也照這幾桌，不會用換桌後的新座位
-    if (!hold) { hold = { at: now, tables: chatTables(map, from?.id ?? '', to?.id) }; outboxHold.set(f, hold); dirty = true }
+    if (!hold) { hold = { at: now, tables: chatTables(map, from?.id ?? '', to?.id, office().tables) }; outboxHold.set(f, hold); dirty = true }
     const tables = hold.tables
     // 送達狀態（0.63.20，複驗 C）：給 Claude 的等它的外掛收過（done 檔有這個 nonce）；先記「送出中」，收過或 10 分鐘到了再改同一則
     let note = e.state === 'unsure' ? '（可能沒送到）' : e.state === 'inbox' ? '（放進收件夾，對方下次動作時才收到）' : ''
@@ -584,9 +725,10 @@ export function sweepChat(S: Store, now = Date.now(), force = false) {
   }
 }
 /** 一張桌子的聊天室：照時間排（舊→新），最多最近 200 則 */
-export function tableChat(tableId: number, now = Date.now()): { ok: boolean; items: ChatEntry[]; text?: string } {
+export function tableChat(tableId0: number, now = Date.now()): { ok: boolean; items: ChatEntry[]; text?: string } {
   const S = office()
-  if (!S.tables.some(t => t.id === tableId)) return { ok: false, items: [], text: '找不到這張桌子' }
+  if (!S.tables.some(t => t.id === tableId0)) return { ok: false, items: [], text: '找不到這張桌子' }
+  const tableId = mainTable(S.tables, tableId0) // 分桌看主桌的聊天室（0.65.15）
   sweepChat(S, now)
   const d = chatDir(BASE, config().port, tableId), items: ChatEntry[] = []
   let names: string[] = []
@@ -596,10 +738,12 @@ export function tableChat(tableId: number, now = Date.now()): { ok: boolean; ite
   return { ok: true, items: items.slice(-200) }
 }
 /** 示意共用筆記：一張桌的假段落（什麼都不讀） */
-function demoNotes(n: number, tableId: number, now = Date.now()) {
-  const j = demoRoster(n, now), t = j.tables.find(x => x.id === tableId)
-  if (!t) return { ok: false, text: '找不到這張桌子' }
-  const at = j.people.filter(p => p.seat?.startsWith(`t${tableId}.`))
+function demoNotes(n: number, tableId0: number, now = Date.now()) {
+  const j = demoRoster(n, now)
+  if (!j.tables.some(x => x.id === tableId0)) return { ok: false, text: '找不到這張桌子' }
+  const tableId = mainTable(j.tables, tableId0), t = j.tables.find(x => x.id === tableId)! // 分桌看主桌的筆記、主桌含分桌的人（0.65.15，跟 tableNotes 一樣）
+  const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
+  const at = atGroup(j.tables, tableId, j.people, seat)
   const boss = at.find(p => p.role === 'manager')
   return { ok: true, demo: true, id: tableId, label: t.label, dir: '（示意）', hasBoss: !!boss, boss: boss?.plate,
     decide: boss ? [{ text: '（示意）報價要不要含運費', where: 'collab.md', at: '11-23' }, { text: '（示意）週五前交初稿可以嗎', where: '', at: '11-23' }] : [],
@@ -612,10 +756,12 @@ function demoNotes(n: number, tableId: number, now = Date.now()) {
 }
 
 /** 示意聊天室：每桌幾則假的（含一則長的），什麼都不讀 */
-function demoChatOf(n: number, tableId: number, now = Date.now()) {
-  const j = demoRoster(n, now), t = j.tables.find(x => x.id === tableId)
-  if (!t) return { ok: false, items: [], text: '找不到這張桌子' }
-  const ppl = j.people.filter(p => p.seat?.startsWith(`t${tableId}.`))
+function demoChatOf(n: number, tableId0: number, now = Date.now()) {
+  const j = demoRoster(n, now)
+  if (!j.tables.some(x => x.id === tableId0)) return { ok: false, items: [], text: '找不到這張桌子' }
+  const tableId = mainTable(j.tables, tableId0) // 分桌看主桌的聊天室（0.65.15）
+  const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
+  const ppl = atGroup(j.tables, tableId, j.people, seat)
   if (ppl.length < 2) return { ok: true, items: [] }
   const [a, b] = ppl
   return { ok: true, demo: true, items: [
@@ -636,7 +782,7 @@ export function replyAtTable(tableId: number, ids: string[], text: string, demo?
   const j = demo !== undefined ? demoRoster(demo, now) : roster(now)
   if (!j.tables.some(x => x.id === tableId)) return { ok: false, text: '找不到這張桌子', sent: [] }
   const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const who = atTable(tableId, j.people, seat).filter(p => ids.includes(p.id) && p.mode === 'waiting' && !p.approval)
+  const who = atGroup(j.tables, tableId, j.people, seat).filter(p => ids.includes(p.id) && p.mode === 'waiting' && !p.approval) // 主桌含分桌的人（0.65.15）
   if (!who.length) return { ok: false, text: '這幾位已經不在等你回覆了', sent: [] }
   if (demo !== undefined) return { ok: true, text: `（示意）會回給 ${who.map(p => p.plate).join('、')}`, sent: who.map(p => p.id) }
   const sent: string[] = [], bad: string[] = []
@@ -661,29 +807,33 @@ export function recipientId(people: Coworker[], to: string): string | undefined 
  */
 export type TableSayDeps = { roster: (now: number) => ReturnType<typeof roster>; deliver: (id: string, text: string, now: number) => Delivery | Promise<Delivery>; save: typeof savePhoto; base: (now: number) => string; log: typeof logChat }
 const tableSayDeps: TableSayDeps = { roster: now => roster(now), deliver: (id, text, now) => deliverAsync(id, text, now), save: (...a) => savePhoto(...a), base: now => photoBase(now), log: (...a) => logChat(...a) }
-export async function sayToTable(tableId: number, text: string, demo?: number, now = Date.now(), photo?: Uint8Array, dep: TableSayDeps = tableSayDeps): Promise<{ ok: boolean; text: string; sent: string[]; failed?: { id: string; why: string }[]; unsure?: { id: string; why: string }[] }> {
+export async function sayToTable(tableId: number, text: string, demo?: number, now = Date.now(), photo0?: Uint8Array | Uint8Array[], dep: TableSayDeps = tableSayDeps): Promise<{ ok: boolean; text: string; sent: string[]; failed?: { id: string; why: string }[]; unsure?: { id: string; why: string }[] }> {
   const t = text.trim()
+  // 0.65.1：一張（舊頁面）或多張（最多 4 張），跟 /upload 同一套檢查、存法
+  const photos = photo0 === undefined ? undefined : Array.isArray(photo0) ? photo0 : [photo0]
+  const photo = photos && photos.length ? photos : undefined
   if (photo) { // 整桌傳照片（顧問 11-25）：附的話可以空；照片只存一份、只轉一次 JPEG，同桌每位讀同一個檔
-    const bad = photoBad(photo, t)
+    const bad = photosBad(photo, t)
     if (bad) return { ok: false, text: bad, sent: [] }
   } else if (!t || t.length > 3800) return { ok: false, text: '話是空的或太長（最多 3800 字）', sent: [] }
   const j = demo !== undefined ? demoRoster(demo, now) : dep.roster(now)
   const table = j.tables.find(x => x.id === tableId)
   if (!table) return { ok: false, text: '找不到這張桌子', sent: [] }
   const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const who = atTable(tableId, j.people, seat)
+  const who = atGroup(j.tables, tableId, j.people, seat) // 主桌按：含分桌上的人；分桌按：只有分桌（0.65.15 顧問 D3）
   if (!who.length) return { ok: false, text: '這張桌子現在沒有人', sent: [] }
   const label = tableLabel(table.name, table.teamName)
-  if (demo !== undefined) return { ok: true, text: `（示意）會嘗試傳給 ${who.length} 位${photo ? '一張照片' : ''}：${who.map(p => p.plate).join('、')}`, sent: who.map(p => p.id) }
+  const nPh = photo ? photo.length : 0, phWord = nPh > 1 ? `${nPh} 張照片` : '一張照片'
+  if (demo !== undefined) return { ok: true, text: `（示意）會嘗試傳給 ${who.length} 位${photo ? phWord : ''}：${who.map(p => p.plate).join('、')}`, sent: who.map(p => p.id) }
   // 每人實際要送的那句先組好、驗長度（審查 photo ⑤：存檔前就知道會不會超過 4000 字）；照片訊息不附全員名單
-  const base = photo ? dep.base(now) : '', path = `${base}.jpg`
+  const base = photo ? dep.base(now) : '', paths = photo ? photoPaths(base, nPh) : []
   const msgOf = (p: { kind?: string }) => photo
-    ? `📣 手機傳給整桌「${label}」一張照片：\n${t ? `${t}\n` : ''}${photoLine(p.kind, path)}`
+    ? `📣 手機傳給整桌「${label}」${phWord}：\n${photosMsg(p.kind, t, paths)}`
     : `📣 手機傳給整桌「${label}」（同桌 ${who.length} 位：${who.map(p => p.agent ?? p.plate).join('、')}）：\n${t}`
   if (who.some(p => msgOf(p).length > 4000)) return { ok: false, text: photo ? '附照片時文字太長' : '話太長（加上桌名、同桌名單超過 4000 字）', sent: [] }
   if (photo) {
-    const s = await dep.save(photo, isHeic(photo), who.some(p => p.kind === 'codex'), base) // 有 Codex 就轉成它讀得了的（JPEG、長邊 1600），Claude 讀同一個檔
-    if (!s.path) return { ok: false, text: s.err ?? '照片存不下來', sent: [] }
+    const s = await savePhotos(photo, who.some(p => p.kind === 'codex'), base, dep.save) // 有 Codex 就轉成它讀得了的（JPEG、長邊 1600），Claude 讀同一個檔；有一張失敗整則不送、已存的刪掉
+    if (!s.paths) return { ok: false, text: s.err ?? '照片存不下來', sent: [] }
   }
   // 存照片、排隊等並行槽都要時間，這段時間有人換了桌（或桌子沒了）：每一位要送之前才用當下的名冊重查（第三輪複驗 ①），
   // 不在原桌的不送、標「已離桌」；投遞丟例外的只算那一位「沒送出」，其他人照常（第三輪複驗 ②）
@@ -691,7 +841,7 @@ export async function sayToTable(tableId: number, text: string, demo?: number, n
     const j2 = dep.roster(Date.now()), table2 = j2.tables.find(x => x.id === tableId)
     if (!table2) return '桌子已經不在'
     const seat2 = new Map(j2.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-    return atTable(tableId, j2.people, seat2).some(p => p.id === pid) ? undefined : '已離桌'
+    return atGroup(j2.tables, tableId, j2.people, seat2).some(p => p.id === pid) ? undefined : '已離桌'
   }
   const sent: string[] = [], failed: { id: string; why: string }[] = [], unsure: { id: string; why: string }[] = [], notes: string[] = []
   // 一次最多 4 位同時送（Codex 的 codex queue 非同步），不卡伺服器、也不要一位卡住整批
@@ -706,7 +856,7 @@ export async function sayToTable(tableId: number, text: string, demo?: number, n
     if (d.state === 'sent') { sent.push(p.id); if (d.note) notes.push(`${p.plate}：${d.note}`) }
     else (d.state === 'unsure' ? unsure : failed).push({ id: p.id, why: d.text ?? '' })
   }
-  const what = photo ? `📷 傳了一張照片${t ? `：${t}` : ''}` : t
+  const what = photo ? `📷 傳了${phWord}${t ? `：${t}` : ''}` : t
   if (sent.length || unsure.length) dep.log(tableId, { at: now, from: { name: '📱 使用者' }, to: { name: '📣 整桌' }, text: sent.length ? what : `（不確定有沒有收到）${what}` }, now)
   const name = (id: string) => who.find(p => p.id === id)!.plate
   const cx = photo && sent.some(id => who.find(p => p.id === id)!.kind === 'codex') ? '（已請 Codex 打開來看，打不開會在回覆裡說）' : ''
@@ -792,6 +942,7 @@ export function promoteAtTable(tableId: number, id: string, demo?: number, now =
   const j = demo !== undefined ? demoRoster(demo, now) : roster(now)
   const table = j.tables.find(x => x.id === tableId)
   if (!table) return { ok: false, text: '找不到這張桌子' }
+  if ('splitOf' in table) return { ok: false, text: '這是分桌，升主管請到主桌' } // 0.65.15 顧問 D3
   const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
   const who = atTable(tableId, j.people, seat)
   const boss = who.find(p => p.id === id)
@@ -860,10 +1011,10 @@ export const teamDeps = (src: TeamSrc): TeamDeps => {
   return {
   table: (id, live) => {
     const j = live ? src.peek() : (first ??= src.roster())
-    const tb = src.store().tables.find(x => x.id === id)
-    if (!tb) return undefined
+    const S = src.store(), tb = S.tables.find(x => x.id === id)
+    if (!tb || tb.splitOf !== undefined) return undefined // 分桌不能設成一組，到主桌設（0.65.15）
     const seat = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-    return { name: tb.name, people: atTable(id, j.people, seat), group: tb.group }
+    return { name: tb.name, people: atGroup(S.tables, id, j.people, seat), group: tb.group } // 組員名單含分桌上的人（顧問 D3：對錯問題）
   },
   // 別張桌已經掛同一個主管：自動分桌只挑第一張符合的桌，同名掛兩張會讓沒釘選的人跑到另一桌（審查第 2 列）
   elsewhere: (team, id) => src.store().tables.find(x => x.id !== id && x.team === team)?.name,
@@ -943,12 +1094,13 @@ const MODE_ZH = MODE_TEXT
 const hhmm = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
 /** 一張桌子的共用筆記（照段落）：待你決定（最上面）、分工與進度（自動）、各人做到哪（檢查點最新一筆）、使用者交代、主管寫的、行政整理 */
-export function tableNotes(tableId: number, now = Date.now()) {
-  const S = office(), t = S.tables.find(x => x.id === tableId)
-  if (!t) return { ok: false as const, text: '找不到這張桌子' }
+export function tableNotes(tableId0: number, now = Date.now()) {
+  const S = office()
+  if (!S.tables.some(x => x.id === tableId0)) return { ok: false as const, text: '找不到這張桌子' }
+  const tableId = mainTable(S.tables, tableId0), t = S.tables.find(x => x.id === tableId)! // 分桌看主桌的筆記（0.65.15）
   const j = roster(now)
   const map = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const at = atTable(tableId, j.people, map)
+  const at = atGroup(S.tables, tableId, j.people, map)
   const boss = at.find(p => p.role === 'manager')
   const dir = notesDir(tableId, boss?.id)
   const collab = readText(join(dir, 'collab.md'))
@@ -975,11 +1127,8 @@ export function tableNotes(tableId: number, now = Date.now()) {
   }
   const admin = t.admin ? at.find(p => p.id === t.admin) : undefined
   const tasks = boss ? tableTasks([boss.id], boss.agent ? [boss.agent] : [], now) : { active: [], done: [] }
-  // 會議紀錄（第 9 項）：<筆記資料夾>/會議/<日期>-<題目>/，有 方案.md＝有結論（新→舊，最多 10 場）
-  let mdirs: string[] = []
-  try { mdirs = readdirSync(join(dir, '會議')).sort().reverse().slice(0, 10) } catch {}
-  const meetingsLog = mdirs.map(n => { const r = readText(join(dir, '會議', n, '方案.md')); return { name: n, done: r !== undefined, result: r ? (r.length > 3000 ? r.slice(0, 3000) + '\n…' : r) : undefined } })
-  const view = { ok: true as const, tasks, meetings: meetingsLog, id: tableId, label: tableLabel(t.name, boss?.plate), dir, hasBoss: !!boss, boss: boss?.plate, decide, auto, progress, asks, bossPart, admin: admin ? { plate: admin.plate, text: readText(join(dir, '行政.md')) ?? '' } : undefined, at: now }
+  // 會議紀錄段拿掉（開會功能拿掉，顧問裁示 ③）：協作資料夾的 會議/ 照舊留著，不讀也不動
+  const view = { ok: true as const, tasks, id: tableId, label: tableLabel(t.name, boss?.plate), dir, hasBoss: !!boss, boss: boss?.plate, decide, auto, progress, asks, bossPart, admin: admin ? { plate: admin.plate, text: readText(join(dir, '行政.md')) ?? '' } : undefined, at: now }
   // 給 Desktop 面板（唯讀）：外掛讀這份快照，不自己去找協作資料夾
   try { mkdirSync(NOTES, { recursive: true }); writeFileSync(join(NOTES, `${config().port}-t${tableId}.view.json`), JSON.stringify(view)) } catch {}
   return view
@@ -1041,35 +1190,20 @@ function decideCount(tableId: number, bossId: string | undefined, now: number): 
   return n
 }
 
-/** 整桌開會（第 9 項）：開在這桌、主持人＝這桌主管；會議資料夾在這桌的筆記資料夾（協作資料夾）底下 */
-export function meetAtTable(tableId: number, topic: string, ids: string[], now = Date.now(), by?: string): { ok: boolean; text: string; id?: string } {
-  const S = office(), t = S.tables.find(x => x.id === tableId)
-  if (!t) return { ok: false, text: '找不到這張桌子' }
-  const j = roster(now)
-  const map = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const who = atTable(tableId, j.people, map)
-  const boss = who.find(p => p.role === 'manager')
-  return startMeeting({ table: tableId, label: tableLabel(t.name, boss?.plate), topic, ids, who, notesDir: notesDir(tableId, boss?.id), by }, now)
-}
-
 /**
  * 整桌排班到時間（第 8 項，0.62.13）：送給「當下坐在這桌」的每個人（不存固定名單）。
- * report：各自回報——組員把回報傳給主管，主管整理一份給使用者（沒主管就各自回報使用者）；meet：照第 9 項直接整桌開會（不先問）。
+ * report：各自回報——組員把回報傳給主管，主管整理一份給使用者（沒主管就各自回報使用者）。開會（meet）拿掉了：hr.ts 不會再叫這裡跑 meet
  * 不在線的略過：最近 7 天坐過這桌、現在不在線的人，結果註明「某某不在線」
  */
-export function runTableShift(tableId: number, action: 'report' | 'meet', text: string, now = Date.now()): { ok: boolean; msg: string } {
+export function runTableShift(tableId: number, action: 'report', text: string, now = Date.now()): { ok: boolean; msg: string } {
   const S = office(), t = S.tables.find(x => x.id === tableId)
   if (!t) return { ok: false, msg: '這張協作桌不在了' }
   const j = roster(now)
   const map = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const who = atTable(tableId, j.people, map)
+  const who = atGroup(S.tables, tableId, j.people, map) // 主桌含分桌（0.65.15）
   const away = Object.entries(S.seats).filter(([id, s]) => s.key.startsWith(`t${tableId}.`) && now - s.seen < 7 * 24 * 3600e3 && !j.people.some(p => p.id === id)).map(([id]) => sessionName(id) ?? id.slice(0, 8))
   const awayText = away.length ? `；${away.join('、')} 不在線` : ''
   if (!who.length) return { ok: false, msg: `這桌現在沒有人${awayText}` }
-  if (action === 'meet') {
-    const r = meetAtTable(tableId, text, who.map(p => p.id), now, 'shift')
-    return { ok: r.ok, msg: `${r.text}${awayText}` }
-  }
   const boss = who.find(p => p.role === 'manager'), handle = boss ? boss.agent || boss.plate : undefined
   let n = 0
   for (const p of who) {
@@ -1079,6 +1213,20 @@ export function runTableShift(tableId: number, action: 'report' | 'meet', text: 
     if (!sendCommand(p.id, msg, now)) n++
   }
   return { ok: n > 0, msg: `已交代 ${n} 位${awayText}` }
+}
+/**
+ * 開會功能拿掉（顧問裁示附加條件 2）：伺服器啟動時把舊的 meetings-<port>.json 改名，只做一次、不刪。
+ * 已經有 .removed（例如退版又升版）就不蓋掉：新的那份加時間（.removed-<yyyymmddHHMM>），同一分鐘再撞就加 -2、-3…
+ * ~/.claude/pixel-office/meeting.json（外掛寫的，跨桌開會）不改名，新版直接不讀（附加條件 1）
+ */
+export function retireMeetings(base: string, port: number, now = Date.now()): string | undefined {
+  const f = join(base, `meetings-${port}.json`)
+  if (!existsSync(f)) return undefined
+  const d = new Date(now), p2 = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}`
+  let to = `${f}.removed`
+  for (let i = 1; existsSync(to); i++) to = `${f}.removed-${stamp}${i > 1 ? `-${i}` : ''}`
+  try { renameSync(f, to); return to } catch { return undefined }
 }
 /** 不在線的人叫什麼：讀他最後的狀態檔（ListAgents 名稱或名牌） */
 function sessionName(id: string): string | undefined {
@@ -1090,8 +1238,9 @@ export function noteToTable(tableId: number, text: string, demo?: number, now = 
   const t = text.replace(/\s+/g, ' ').trim()
   if (!t || t.length > 2000) return { ok: false, text: '交代是空的或太長（最多 2000 字）' }
   if (demo !== undefined) return { ok: true, text: '（示意）會記進交代、傳給主管' }
-  const S = office(), table = S.tables.find(x => x.id === tableId)
-  if (!table) return { ok: false, text: '找不到這張桌子' }
+  const S = office()
+  if (!S.tables.some(x => x.id === tableId)) return { ok: false, text: '找不到這張桌子' }
+  tableId = mainTable(S.tables, tableId) // 分桌的交代記到主桌（0.65.15）
   const j = roster(now)
   const map = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
   const boss = atTable(tableId, j.people, map).find(p => p.role === 'manager')
@@ -1160,14 +1309,16 @@ export function hireAt(b: any, now = Date.now(), hireFn: (b: any, opts?: { addDi
   const used = new Set([...at.map(p => map.get(p.id)!), ...pinned])
   const free = Array.from({ length: table.size }, (_, i) => `t${table.id}.${i}`).filter(k => !used.has(k))
   if (!free.length) return { ok: false, text: `「${table.name}」坐滿了（${table.size} 人），先改大或選別張` }
-  const boss = at.find(p => p.role === 'manager')
-  const pend = boss ? undefined : pendingBoss.get(table.id)
+  const mainId = mainTable(S.tables, table.id) // 招進分桌：主管、筆記資料夾照主桌（0.65.15）
+  if (mainId !== table.id && role !== 'staff') return { ok: false, text: `這是分桌，${role === 'admin' ? '找行政' : '招主管'}請到主桌` }
+  const boss = (mainId === table.id ? at : atTable(mainId, j.people, map)).find(p => p.role === 'manager')
+  const pend = boss ? undefined : pendingBoss.get(mainId)
   const waitBoss = pend && now - pend.at < PENDING_BOSS_MS && !j.people.some(p => p.id === pend.sid) ? pend.name : undefined
   const label = tableLabel(table.name, boss?.plate ?? waitBoss)
   // 坐協作桌的人：第一句加上「檢查點寫在這桌的筆記資料夾」（共用筆記的「各人做到哪」讀它，0.62.10）
-  const dir = notesDir(table.id, boss?.id)
+  const dir = notesDir(mainId, boss?.id)
   // Codex 的檢查點檔名加短碼（0.63.22，最後複驗第 4 項：同桌兩位同名的 Codex 會綁到同一個檔）；共用筆記照它綁定的 cpFile 讀，不靠檔名
-  const cpName = b?.agent === 'codex' ? `${name}-${crypto.randomUUID().slice(0, 6)}` : name
+  const cpName = b?.agent === 'codex' || b?.agent === 'agy' ? `${name}-${crypto.randomUUID().slice(0, 6)}` : name
   const cpFile = join(dir, 'checkpoints', `${cpName}.md`) // Codex：人事令帶給看守，每小時提醒、壓縮後提示重讀（0.63.6）
   // 開場句的路徑跟 cpFile 同一份（0.63.62：原本手接 `/checkpoints/`，Windows 上變成 \ 與 / 混用）
   const cpNote = `做到一個段落、收工前，在 ${cpFile} 存一筆檢查點（「## YYYY-MM-DD HH:mm ${name}」＋做完／卡在／下一步，只往後加），這桌的共用筆記會顯示最新一筆。`
@@ -1228,7 +1379,7 @@ export const swapOrders = (h: { newSid: string; oldId: string; oldTeam?: string 
 export function swapBoss(h: Handover, now = Date.now()): string {
   const j = roster(now), S = office()
   const map = new Map(j.people.filter(p => p.seat).map(p => [p.id, p.seat as string]))
-  const at = atTable(h.table, j.people, map)
+  const at = atGroup(S.tables, h.table, j.people, map) // 分桌上的組員一起改 team（0.65.15）
   const order = (id: string, o: { role?: 'manager' | 'staff'; team?: string }) => {
     const p = j.people.find(x => x.id === id)
     if (!takesOrders(p ?? { id })) sendCommand(id, `（人事命令，來自手機像素辦公室）請用 office_profile 工具${o.role ? `把 role 設成 ${o.role}` : ''}${o.role && o.team ? '、' : ''}${o.team === 'off' ? '把 team 設成 off（清空，你上面沒有主管）' : o.team ? `把 team 設成「${o.team}」` : ''}，設好回一句就好`, now)
@@ -1271,9 +1422,11 @@ function withPinnedSeat<T extends { id: string }>(list: T[]): (T & { seat?: stri
 /** 示意：第二位在等按允許（0.63.51，前端做允許卡用；POST /approve 帶 demo 只回示意文字） */
 const demoApproval = (now: number): ApprovalInfo => ({ kind: 'claude', tool: 'Bash', desc: '（示意）git push origin main\n# 第二行：長指令前端可收合', nonce: 'demo-approve', at: now - 5000, deadline: now + 100000, options: [{ key: 'allow', label: '允許這一次' }, { key: 'deny', label: '拒絕' }], where: 'tmux' })
 /** 示意：最後一位當成手機招聘、開在 tmux 的 Codex（0.63.28：前端測「交給 App」按鈕） */
-const DEMO_TMUX_CODEX = { kind: 'codex', src: 'tmux', ctl: true, model: 'gpt-6.2-sol', effort: 'low', perm: 'auto', can: { model: true, effort: true, perm: true, key: true, fire: true, handoffApp: true, handoffTmux: false } }
-export function demoRoster(n: number, now = Date.now()) {
-  const S = demoStore(n), people = demoPeople(n, MODE_TEXT, now).map((p, _, all) => ({ ...p, sentToId: p.sentTo ? recipientId(all, p.sentTo) : undefined }))
+const DEMO_TMUX_CODEX = { kind: 'codex', src: 'tmux', ctl: true, model: 'gpt-6.2-sol', effort: 'low', perm: 'auto', autoByPC: true /* 0.65.6：示意電腦招的自動模式 */, can: { model: true, effort: true, perm: true, key: true, fire: true, handoffApp: true, handoffTmux: false } }
+/** ?bigteam＝1 是一隊 12 人，2～40 是那麼多人；沒帶或其他值＝0（不用） */
+const bigTeam = (v: string | null): number => { if (v === '1') return 12; const k = Math.floor(Number(v)); return k >= 2 && k <= 40 ? k : 0 }
+export function demoRoster(n: number, now = Date.now(), big = 0) {
+  const S = demoStore(n, big), people = demoPeople(n, MODE_TEXT, now, big).map((p, _, all) => ({ ...p, sentToId: p.sentTo ? recipientId(all, p.sentTo) : undefined }))
   const { map } = assign(S, people, now)
   // 示意幫手：一則請求、一則快被關的通知（按了什麼都不會開或關）
   const boss = people.find(p => p.role === 'manager'), t0 = S.tables[0]
@@ -1288,19 +1441,15 @@ export function demoRoster(n: number, now = Date.now()) {
     asks: [{ id: 'demo-ho', kind: 'wait', label: t0.name, oldName: boss.plate, newName: '新主管（示意）' }],
     done: [{ id: 'demo-hodone', label: t0.name, newName: '新主管（示意）', oldName: boss.plate, at: now }], tables: [t0.id],
   } : { asks: [], done: [], tables: [] }
-  // 示意整桌開會：第二張團隊桌開會中（桌牌、頭上泡泡）
-  const meetT = S.tables.filter(t => t.team)[1]
-  const meetIds = meetT ? people.filter(p => map.get(p.id)?.startsWith(`t${meetT.id}.`)).map(p => p.id) : []
   const tables = tablesOut(S, people, map).map(t => ({
-    ...t, ...(handovers.tables.includes(t.id) ? { handover: true } : {}), ...(meetT && t.id === meetT.id ? { meeting: '（示意）本週計畫', meetingId: 'demo-meet' } : {}),
+    ...t, ...(handovers.tables.includes(t.id) ? { handover: true } : {}),
     suggestAdmin: suggestAdmin((t as any).count ?? 0, false), decide: (t as any).members?.some((id: string) => people.find(p => p.id === id)?.role === 'manager') ? 2 : 0, tasks: (t as any).members?.some((id: string) => people.find(p => p.id === id)?.role === 'manager') ? 1 : 0, // 示意：有主管的桌 2 件待你決定
   }))
-  const meetings = { done: meetT ? [{ id: 'demo-meetdone', table: meetT.id, label: meetT.name, topic: '（示意）上週回顧', at: now }] : [] }
   // 示意交接通知、在 App 裡的 Codex 用固定時間：畫面用 id＋at 認「哪一次交接」（審查 18），每次輪詢都給新的 at 會被當成新通知、通知列一直重畫重開
   const codexHandoffs = n ? [{ id: 'codex-demo-handoff', plate: 'cxdemo', title: '（示意）報價小幫手', at: DEMO_AT }] : []
   const codexAway = n ? [{ id: 'codex-demo-away', plate: 'cxaway', title: '（示意）在 App 裡的 Codex', at: DEMO_AT, handedOff: true, resumable: true, seat: 'o5' }, { id: 'codex-demo-away2', plate: 'cxnew', title: '（示意）App 新開的 Codex', at: DEMO_AT, handedOff: false, resumable: false, why: '這段對話還開在 App 裡，先在 App 關掉' }] : []
   const stuck = n ? [{ id: 'demo-stuck', name: '新同事（示意）', session: 'po-cxp-1234abcd', title: 'Hooks need review（Codex 要你確認外掛的 hook）', at: now, options: [{ id: 'n1', label: '1. Review' }, { id: 'n2', label: '2. Trust all and continue' }, { id: 'n3', label: '3. Continue without trusting' }] }] : []
-  return { box, oneshots: 0, demo: true, helpers, handovers, meetings, stuck, codexHandoffs, codexAway, people: people.map((p, i) => ({ ...p, seat: map.get(p.id), ...(meetIds.includes(p.id) ? { meeting: true } : {}), ...(i === people.length - 1 ? DEMO_TMUX_CODEX : {}) })).map((p, i) => i === 1 ? { ...p, caps: { ...capsOf(p as any), approve: true }, approvalInfo: demoApproval(now) } : { ...p, caps: capsOf(p as any) }), tables, shifts: [], models: MODELS, efforts: EFFORTS, perms: PERMS, codexEfforts: CODEX_EFFORTS, codexPerms: CODEX_PERMS, codexModels: codexModels(), hireDirs: [] }
+  return { box, oneshots: 0, demo: true, helpers, handovers, stuck, codexHandoffs, codexAway, people: people.map((p, i) => ({ ...p, seat: map.get(p.id), ...(i === people.length - 1 ? DEMO_TMUX_CODEX : {}) })).map((p, i) => i === 1 ? { ...p, caps: { ...capsOf(p as any), approve: true }, approvalInfo: demoApproval(now) } : { ...p, caps: capsOf(p as any) }), tables, shifts: [], models: MODELS, efforts: EFFORTS, perms: PERMS, codexEfforts: CODEX_EFFORTS, codexPerms: CODEX_PERMS, codexModels: codexModels(), hireDirs: [], tableSizes: TABLE_SIZES, ...(process.platform === 'win32' ? { hireWin: true } : { agyHire: true }) } // 0.66.0：示意也給 agy 選項（Mac 照本機線一律有）
 }
 
 function readJson(p: string): any {
@@ -1312,13 +1461,18 @@ function readJson(p: string): any {
 }
 
 /** 最近一道命令：送出未收（pending）、已收（delivered）、沒被收就過期（expired） */
-export function commandState(id: string, now = Date.now()): { text: string; at: number; state: 'pending' | 'delivered' | 'expired' } | undefined {
+/** 伺服器（repo）的外掛版本：名冊比對「外掛版本太舊」用（0.65.1）。讀不到就只比已知問題表 */
+let serverVerCache: string | undefined
+export const serverVer = (): string => (serverVerCache ??= (() => { try { return String(JSON.parse(readFileSync(join(import.meta.dir, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version ?? '') } catch { return '' } })())
+/** 這位的外掛太舊嗎（只看 Claude：Codex、agy 沒有 ver） */
+export const verWarnOf = (c: { kind?: string; ver?: unknown }): VerWarn | undefined => (c.kind ? undefined : verWarn(c.ver, serverVer() || '0'))
+export function commandState(id: string, now = Date.now(), warn?: string): { text: string; at: number; state: 'pending' | 'delivered' | 'expired'; warn?: string } | undefined {
   const c = readJson(join(COMMANDS, `${id}.json`))
   if (!c || typeof c.text !== 'string' || typeof c.nonce !== 'string') return undefined
   const done = readJson(join(COMMANDS, `${id}.done.json`))
   const got = new Set([...(Array.isArray(done?.nonces) ? done.nonces : []), done?.nonce])
   const state = got.has(c.nonce) ? 'delivered' : now - Number(c.at) < COMMAND_TTL_MS ? 'pending' : 'expired'
-  return { text: c.text, at: Number(c.at), state }
+  return { text: c.text, at: Number(c.at), state, ...(state === 'pending' && warn ? { warn } : {}) } // warn：對方外掛已知收不到（0.65.1），手機不要只寫「等它收」
 }
 
 /** 那個 session 最後一輪的回覆（hooks/register.tsx saveReply 寫的；Codex 的由 codex/codex_office.py 寫） */
@@ -1351,13 +1505,37 @@ function deliverCodex(thread: string, text: string): Delivery {
 }
 /** agy 不收 commands/（那是 Claude 外掛的）：照 agy/agy_office.py 的收件夾寫一行（agy/inbox/<id 去掉 agy->.jsonl），它下一個動作才看得到 */
 const AGY_INBOX = join(BASE, 'agy', 'inbox')
+/** 送出當下還不知道會不會叫醒（伺服器看收件夾才決定）：tmux 的寫「閒著的話會叫它起來」，其他照原因（提案 1-4） */
+export function agyDeliverNote(p: { surface?: string; pane?: string } | undefined): string {
+  if (p?.pane) return '已送到；agy 閒著的話會叫它起來讀'
+  if (p?.surface === 'app') return '在 Gemini App 裡，傳話會在下一輪收到'
+  return '開在一般終端機，叫不醒；它下一個動作才看得到'
+}
+/** 叫醒閒著的 agy（agyWake.ts）：每 2 秒看收件夾大小；只處理名冊上 tmux 裡的 agy；包在 withPane（跟打斷、解雇同一把鎖） */
+const agyWatch = new AgyInboxWatch({
+  list: () => { try { return readdirSync(AGY_INBOX).filter(f => /^[\w.-]{1,80}\.jsonl$/.test(f)).map(f => ({ cid: f.slice(0, -'.jsonl'.length), size: statSync(join(AGY_INBOX, f)).size })) } catch { return [] } },
+  targets: () => {
+    const m = new Map<string, { id: string; cid: string; pane: string; session?: string; mode?: string; hookAt?: number }>()
+    for (const c of crew().people) {
+      if (c.kind !== 'agy') continue
+      const p = agyProc(c.id)
+      if (!p?.pane) continue
+      const s = readJson(join(SESSIONS, `${c.id}.json`))
+      m.set(p.cid, { id: c.id, cid: p.cid, pane: p.pane, session: p.tmuxSession, mode: typeof s?.mode === 'string' ? s.mode : undefined, hookAt: Number(s?.hookAt) || undefined })
+    }
+    return m
+  },
+  wake: t => withPane(t.id, () => wakeAgy(t, { tmux: tmuxRun, sleep: ms => Bun.sleep(ms), now: () => Date.now(), readonly: tmuxReadonly, confirmScreen })),
+  log: e => logAccess(e),
+  now: () => Date.now(),
+})
 function deliverAgy(id: string, text: string, now: number): Delivery {
   const key = id.replace(/^agy-/, '')
   if (!/^[\w.-]{1,80}$/.test(key)) return { state: 'failed', text: '這位 agy 的代號不對，送不過去' }
   try {
     mkdirSync(AGY_INBOX, { recursive: true })
     appendFileSync(join(AGY_INBOX, `${key}.jsonl`), JSON.stringify({ src: 'phone', from: '📱 使用者（手機像素辦公室）', text, at: now }) + '\n') // src＝phone：agy 那頭標成使用者本人、不叫它回信（複驗 ④）
-    return { state: 'sent', note: 'agy 要等它下一個動作才看得到（閒著的叫不醒）' }
+    return { state: 'sent', note: agyDeliverNote(agyProc(id)) }
   } catch { return { state: 'failed', text: 'agy 的收件夾寫不進去' } }
 }
 /** 手機下命令：Claude 寫 commands/<session>.json（外掛每秒來拿，hooks/register.tsx takeCommand）；Codex 走 codex queue；agy 走它的收件夾 */
@@ -1370,7 +1548,8 @@ export function deliver(id: string, text: string, now = Date.now()): Delivery {
   if (thread) return deliverCodex(thread, t)
   if (who.kind === 'agy') return deliverAgy(id, t, now)
   const err = enqueueCommand(id, { nonce: crypto.randomUUID(), text: t, at: now }, now)
-  return err ? { state: 'failed', text: err } : { state: 'sent' }
+  const warn = sendWarn(verWarnOf(who)) // 0.65.1：對方外掛已知收不到，送出結果直接說
+  return err ? { state: 'failed', text: err } : { state: 'sent', ...(warn ? { note: warn } : {}) }
 }
 /** S-4（0.63.51）：Codex 的錯誤只留最後一行、路徑縮成檔名，最多 200 字（手機上不出現家目錄、CODEX_HOME 這類完整路徑） */
 export const errBrief = (err: string) => (err.trim().split('\n').filter(l => l.trim()).pop() ?? '').replace(/(?:~|\/(?:Users|private|var|home|tmp|opt|Volumes))(?:\/[^\s'"\/:]+)*\/([^\s'"\/:]+)/g, '…/$1').slice(0, 200)
@@ -1543,21 +1722,62 @@ export function photoBad(img: Uint8Array, text: string): string | undefined {
  *   HEIC 一律先轉 JPEG（Codex 讀不了 HEIC），長邊超過 1600 也縮
  */
 export async function sendPhoto(id: string, text: string, img: Uint8Array, now = Date.now()): Promise<Delivery> {
-  const bad = photoBad(img, text)
+  return sendPhotos(id, text, [img], now)
+}
+/**
+ * 多張圖（0.65.1，顧問裁示「更新」段）：一次最多 4 張，總大小照 8 MB 上限不放寬；每張各自存檔（photoBase 加 -1～-4），合成一則訊息
+ * （文字在前、一行一張開圖指示），照實際要送的那句過 4000 字檢查；全部存好才送，有一張失敗整則不送、已經存的檔刪掉
+ */
+export const PHOTOS_MAX = 4
+/** /upload、/table-say 的 data：字串（舊頁面，一張）或陣列（新頁面，1～4 張）；格式不對回 undefined，張數太多回 'many' */
+export function b64Photos(x: unknown): Uint8Array[] | 'many' | undefined {
+  const list = typeof x === 'string' ? [x] : Array.isArray(x) ? x : undefined
+  if (!list || !list.length) return undefined
+  if (list.length > PHOTOS_MAX) return 'many'
+  const out = list.map(b64Photo)
+  return out.every(Boolean) ? out as Uint8Array[] : undefined
+}
+export function photosBad(imgs: Uint8Array[], text: string): string | undefined {
+  if (!imgs.length) return '照片是空的'
+  if (imgs.length > PHOTOS_MAX) return `一次最多 ${PHOTOS_MAX} 張`
+  if (imgs.length > 1 && imgs.reduce((n, b) => n + b.length, 0) > UPLOAD_MAX) return '圖太多或太大，請減少（全部加起來最多 8 MB）'
+  for (const [i, img] of imgs.entries()) { const bad = photoBad(img, text); if (bad) return imgs.length > 1 ? `第 ${i + 1} 張：${bad}` : bad }
+  return undefined
+}
+/** 各張的檔名：一張照舊 <base>.jpg，多張 <base>-1.jpg～<base>-4.jpg */
+export const photoPaths = (base: string, n: number) => n === 1 ? [`${base}.jpg`] : Array.from({ length: n }, (_, i) => `${base}-${i + 1}.jpg`)
+/** 照順序存；有一張存不下來就刪掉已經存好的，回錯誤（整則不送） */
+export async function savePhotos(imgs: Uint8Array[], forCodex: boolean, base: string, save: typeof savePhoto = savePhoto): Promise<{ paths?: string[]; err?: string }> {
+  const paths: string[] = [], deadline = Date.now() + CONV_DEADLINE_MS
+  for (const [i, img] of imgs.entries()) {
+    const s = await save(img, isHeic(img), forCodex, imgs.length === 1 ? base : `${base}-${i + 1}`, deadline)
+    if (!s.path) {
+      for (const f of paths) try { rmSync(f, { force: true }) } catch {}
+      return { err: imgs.length > 1 ? `第 ${i + 1} 張沒處理好，整則沒送出：${s.err ?? '存不下來'}` : s.err ?? '照片存不下來' }
+    }
+    paths.push(s.path)
+  }
+  return { paths }
+}
+/** 合成一則：文字在前，一行一張開圖指示（Claude、agy 用 Read，Codex 用 view_image） */
+export const photosMsg = (kind: string | undefined, text: string, paths: string[]) => `${text.trim() ? `${text.trim()}\n` : ''}${paths.map(p => photoLine(kind, p)).join('\n')}`
+export type PhotoDeps = { who: (id: string, now: number) => { kind?: string } | undefined; save: typeof savePhoto; deliver: (id: string, text: string, now: number) => Promise<Delivery>; base: (now: number) => string }
+const photoDeps: PhotoDeps = { who: (id, now) => crew(now).people.find(c => c.id === id), save: savePhoto, deliver: (id, text, now) => deliverAsync(id, text, now), base: now => photoBase(now) }
+export async function sendPhotos(id: string, text: string, imgs: Uint8Array[], now = Date.now(), dep: PhotoDeps = photoDeps): Promise<Delivery> {
+  const bad = photosBad(imgs, text)
   if (bad) return { state: 'failed', text: bad }
-  const t = text.trim()
-  const who = crew(now).people.find(c => c.id === id)
+  const who = dep.who(id, now)
   if (!who) return { state: 'failed', text: '這位已經不在線' }
-  const base = photoBase(now), msg = `${t ? `${t}\n` : ''}${photoLine(who.kind, `${base}.jpg`)}`
+  const base = dep.base(now), msg = photosMsg(who.kind, text, photoPaths(base, imgs.length))
   if (msg.length > 4000) return { state: 'failed', text: '附照片時文字太長' } // 照實際要送的那句驗（存檔前）
-  const p = await savePhoto(img, isHeic(img), who.kind === 'codex', base)
-  if (!p.path) return { state: 'failed', text: p.err }
-  return deliverAsync(id, msg, now)
+  const s = await savePhotos(imgs, who.kind === 'codex', base, dep.save)
+  if (!s.paths) return { state: 'failed', text: s.err }
+  return dep.deliver(id, msg, now)
 }
 /** 送出照片後手機上顯示的話：只確認排進去了，不說它看到了（審查 photo 次要） */
-export const photoSentText = (who?: { kind?: string; name?: string }, d?: Delivery) => who?.kind === 'codex'
-  ? `照片已排進 ${who.name || 'Codex'} 的對話，已請它打開來看；打不開會在回覆裡說`
-  : `照片已送出，等它接收${d?.note ? `（${d.note}）` : ''}`
+export const photoSentText = (who?: { kind?: string; name?: string }, d?: Delivery, n = 1) => { const ph = n > 1 ? `${n} 張照片` : '照片'; return who?.kind === 'codex'
+  ? `${ph}已排進 ${who.name || 'Codex'} 的對話，已請它打開來看；打不開會在回覆裡說`
+  : `${ph}已送出，等它接收${d?.note ? `（${d.note}）` : ''}` }
 
 /**
  * Codex 的完整對話（0.62.19）：讀 ~/.codex/sessions 的紀錄檔，跟 Claude 一樣分頁（往上滑拿更早、開著時拿新的）。
@@ -1645,6 +1865,20 @@ export function awayChat(id: string, before?: number, after?: number, limit?: nu
   const f = thread ? codexTranscript(thread, home) : undefined
   if (!f) return { ok: false, text: '對話紀錄讀不到' }
   return { ...pageChat(f, id, before, after, codexLineItems, limit), readOnly: true }
+}
+/**
+ * agy 的完整對話（0.65.0）：hook 記的 transcriptPath（只認 ~/.gemini 底下的 transcript(_full).jsonl，agyTranscript 檢查）。
+ * 讀不到退回最後一則回覆，提示寫 agy（不是 Codex）
+ */
+export function agyChat(id: string, before?: number, after?: number, limit?: number, home = homedir()) {
+  let tp: unknown
+  try { tp = JSON.parse(readFileSync(join(SESSIONS, `${id}.json`), 'utf8')).transcriptPath } catch {}
+  const f = agyTranscript(tp, home)
+  if (f) return pageChat(f, id, before, after, agyLineItems, limit)
+  const more = before !== undefined || after !== undefined
+  const r = lastReply(id)
+  const items = more ? [] : [{ k: 'note', text: 'agy 的完整對話讀不到（agy 外掛是舊版，或對話紀錄不在 ~/.gemini 底下）；這裡顯示最後一則回覆，送出的話它下一個動作才看得到' }, ...(r ? [{ k: 'ai', text: r.text, at: r.at }] : [])]
+  return { ok: true, sid: id, start: 0, end: 2, items }
 }
 export function codexChat(id: string, before?: number, after?: number, limit?: number) {
   const thread = codexThread(id), f = thread ? codexTranscript(thread) : undefined
@@ -1755,7 +1989,9 @@ function serverKey(): string | undefined {
 }
 /**
  * F-5（0.63.56，主管複審後收緊）：不是手機頁（JWT）的招聘只准不會略過允許的模式：Claude 的 default、plan，Codex 的 default、read-only；
- * 沒指定就用 default。要 auto、acceptEdits 等回 403（要使用者在手機上招）。手機頁照舊
+ * 沒指定就用 default。手機頁照舊（沒指定＝auto）。
+ * 0.65.6（使用者 2026-11-27「電腦也要能招自動模式」，顧問裁示）：帶本機金鑰（via＝key）的也可以選 auto；沒指定仍是 default。
+ * acceptEdits、bypassPermissions 不放。沒金鑰的（dev、tailscale、open）照舊只能用上面三種
  */
 const SAFE_PERMS = new Set(['default', 'plan', 'read-only'])
 // ---------- 手機叫角色、開專案（設計 windows-hire 4.）：清單由 scripts/cards.py 算（跟團隊視窗的關係圖同一份）----------
@@ -1832,16 +2068,32 @@ export function summonAt(b: any): { ok: boolean; text: string; sid?: string; nee
   return summonRole({ name: c.name, card: c.file, cwd, team: member ? bare(who!.agent) || shownName(who!) : undefined, manager: !member, b })
 }
 
-export function hirePerm(b: any, jwtOk: boolean): { ok: true; b: any } | { ok: false; text: string } {
-  if (jwtOk) return { ok: true, b }
+const KEY_PERMS = new Set([...SAFE_PERMS, 'auto'])
+export const HIRE_PERM_TEXT = '沒帶本機金鑰的招聘只能用手動模式（default）；要自動（auto）請用電腦面板（本機金鑰）或手機'
+export const HIRE_PERM_KEY_TEXT = '本機金鑰招聘可以用 default、plan、read-only、auto；acceptEdits、bypassPermissions 等請在手機上招'
+export function hirePerm(b: any, via: string | undefined): { ok: true; b: any } | { ok: false; text: string } {
+  if (via === 'jwt') return { ok: true, b }
   const perm = b?.perm === undefined || b?.perm === null || b?.perm === '' ? 'default' : String(b.perm)
-  if (!SAFE_PERMS.has(perm)) return { ok: false, text: '本機程式招聘只能用手動模式（default）；要自動（auto）等會略過允許的模式，請在手機上招' }
+  if (via === 'key' ? !KEY_PERMS.has(perm) : !SAFE_PERMS.has(perm)) return { ok: false, text: via === 'key' ? HIRE_PERM_KEY_TEXT : HIRE_PERM_TEXT }
   return { ok: true, b: { ...b, perm } }
 }
+/** 招聘時生效的模式（記進招聘紀錄、存取紀錄）：agy 不吃 perm，記 preset；手機沒指定是 auto，其他沒指定是 default（hirePerm 已補上） */
+export const hiredPerm = (b: any, via: string | undefined) => (b?.agent === 'agy' ? 'preset' : b?.perm === undefined || b?.perm === null || b?.perm === '' ? (via === 'jwt' ? 'auto' : 'default') : String(b.perm))
+/** 測試用：換掉真的招聘（不開 tmux、不開對話） */
+let hireFns: { claude: typeof hire; codex: typeof hireCodex; agy: typeof hireAgy; started?: typeof codexStarted } | undefined
+export const _setHireFns = (f: typeof hireFns) => { hireFns = f }
+/** 招聘成功（拿到 id，Codex／agy 是暫代 id）就記招聘紀錄（0.65.6）；office() 是同一份快取，hireAt 之後存檔不會蓋掉 */
+export function withHireRecord<F extends (b: any, o?: any) => { ok: boolean; text: string; sid?: string }>(fn: F, via: string | undefined, now = Date.now()): F {
+  return ((bb: any, o?: any) => {
+    const x = fn(bb, o)
+    if (x.ok && x.sid) { const S = office(); recordHire(S, x.sid, via ?? 'unknown', hiredPerm(bb, via), now); try { saveStore(officeFile(), S) } catch {} }
+    return x
+  }) as F
+}
 /** 測試埠放行示意 POST 的端點：每一個都確認過帶 demo 只改記憶體裡的示意資料或回一句話（/command、/hire、/fire、/approve 等沒有示意分支，不在裡面） */
-const DEMO_POSTS = new Set(['/move', '/tables', '/table-say', '/table-reply', '/table-note', '/table-meet', '/table-meet-end', '/table-boss', '/table-team', '/helper', '/helper-keep', '/handover', '/stuck', '/effort', '/perm', '/codex-handoff'])
+const DEMO_POSTS = new Set(['/move', '/tables', '/table-say', '/table-reply', '/table-note', '/table-boss', '/table-team', '/helper', '/helper-keep', '/handover', '/stuck', '/effort', '/perm', '/codex-handoff'])
 /** 測試用：蓋掉金鑰、PO_DEV、tailscale（正式不會設） */
-let gatePatch: { key?: string; dev?: boolean; tailscale?: boolean; log?: string; publicHosts?: string[]; anyHost?: boolean } | undefined
+let gatePatch: { key?: string; dev?: boolean; tailscale?: boolean; log?: string; publicHosts?: string[]; anyHost?: boolean; loopback?: boolean } | undefined
 export const _setGatePatch = (p: typeof gatePatch) => { gatePatch = p }
 type PeerIP = { requestIP?: (r: Request) => { address: string; port: number } | null }
 /** 紀錄裡不留金鑰：64 位以上的 hex 換成 … */
@@ -1865,7 +2117,25 @@ const accessSeen = new Map<string, number>()
 export const browserLogin = new BrowserLogin()
 function logAccess(e: Record<string, unknown>) {
   const f = gatePatch?.log ?? join(BASE, 'access-log.jsonl')
-  try { rotateLog(f); appendFileSync(f, JSON.stringify(e) + '\n', { mode: 0o600 }); chmodSync(f, 0o600) } catch {}
+  try {
+    // 0.64.1：換檔照「解除 uappnd → 改名 → 新檔設 uappnd」，任何一步失敗都設回去並告警（logGuard.rotateLog）；伺服器沒啟用保護時（測試）照舊不設旗標
+    const r = rotateGuarded(f, guardFs, { max: ACCESS_LOG_MAX, keep: 2, now: Date.now() })
+    if (!r.ok) pushAlert(`紀錄檔換檔失敗（第 ${r.step} 步）：${r.error}`)
+    else if (r.rotated) lastRotate = Date.now()
+    realAppend.append(f, JSON.stringify(e)) // 只在建檔時給 0600、之後只附加（顧問條件 3：設了 uappnd 後 chmod 會 EPERM）
+  } catch {}
+}
+/** 按允許／選項／換權限／自動允許的摘要（0.64.1，每次都記）：目標 session、動作；不記指令全文（全文在 approve-log） */
+const ACT_PATHS = new Set(['/approve', '/stuck', '/perm', '/auto-allow', '/hire', '/summon'])
+function actBrief(path: string, b: any, via?: string): Record<string, unknown> {
+  const s = (v: unknown, n = 80) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, n) : undefined)
+  // 0.65.6（顧問條件 5）：招聘記 agent、生效的模式、名字（80 字、去控制字元）；不記 task、dir 等其他內容
+  // 0.66.0：叫角色記卡代號（卡路徑的雜湊）、生效的模式、agent；不記卡內容、路徑
+  if (path === '/summon') { const code = s(b?.code, 12); return { agent: b?.agent === 'codex' || b?.agent === 'agy' ? b.agent : 'claude', perm: s(hiredPerm(b, via), 30), ...(code ? { code } : {}), ...(b?.kind === 'member' || b?.kind === 'project' ? { kind: b.kind } : {}) } }
+  if (path === '/hire') { const name = s(b?.name); return { agent: b?.agent === 'codex' || b?.agent === 'agy' ? b.agent : 'claude', perm: s(hiredPerm(b, via), 30), ...(name ? { name } : {}) } }
+  const target = b?.all === true ? '*' : s(b?.id, 120)
+  const act = path === '/approve' ? s(b?.key, 10) : path === '/stuck' ? [s(b?.opt, 20), s(b?.label)].filter(Boolean).join(' ') : path === '/perm' ? s(b?.perm, 30) : typeof b?.on === 'boolean' ? (b.on ? 'on' : 'off') : undefined
+  return { ...(target ? { target } : {}), ...(act ? { act } : {}) }
 }
 /** /tables 的動作摘要（記進存取紀錄用）：op、桌號、桌名；不記其他內容 */
 function tablesBrief(b: any): Record<string, unknown> {
@@ -1873,7 +2143,8 @@ function tablesBrief(b: any): Record<string, unknown> {
   const n = Number(b?.id), id = b?.id !== undefined && b?.id !== null && b?.id !== '' && Number.isInteger(n) ? n : undefined // 跟 editTables 一樣用 +b.id 找桌
   let name: string | undefined
   try { if (id !== undefined) name = office().tables.find(t => t.id === id)?.name } catch {}
-  return { ...(op ? { op } : {}), ...(id !== undefined ? { table: id } : {}), ...(name ? { name } : {}) }
+  const size = Number(b?.size), sizeOk = b?.size !== undefined && Number.isInteger(size) && size > 0 && size < 100
+  return { ...(op ? { op } : {}), ...(id !== undefined ? { table: id } : {}), ...(name ? { name } : {}), ...(sizeOk ? { size } : {}), ...(b?.force === true ? { force: true } : {}) } // 0.65.2：改人數、按第二次（force）也記
 }
 
 /**
@@ -1897,6 +2168,7 @@ export async function handle(req: Request, srv?: PeerIP): Promise<Response> {
 }
 
 async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
+  let reqVia: string | undefined // gate 放行的身分（jwt／key／dev／tailscale／open）：/approve 用來分手機或本機（0.64.1）
   if (!allowedAny(req.headers, config().owners)) return new Response('forbidden', { status: 403 })
   const url = new URL(req.url)
   const nocache = { 'cache-control': 'no-store' }
@@ -1918,9 +2190,13 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     jwt ??= await phoneAuth(req.headers)
     const key = keyMatches(req.headers.get('x-po-key'), gatePatch && 'key' in gatePatch ? gatePatch.key : serverKey())
     const dev = gatePatch?.dev ?? devMode(process.env.PO_DEV, cfg.port).dev
-    // 本機瀏覽器的 cookie（0.64.1）：只在本機網址算數；跨來源的寫入由下面寫入前的 sameOrigin(req) 擋
-    const browser = local && browserLogin.valid(req.headers.get('cookie'))
-    let g = gate(req.method, url.pathname, { jwt: jwt.ok, key, browser }, { dev, tailscale: gatePatch?.tailscale ?? cfg.tailscale === true })
+    // 0.64.1：本機金鑰按允許／選項／換權限只收本機連線；測試直接呼叫 handle() 沒有 srv，當成本機（gatePatch.loopback 可覆寫）
+    const ip = srv?.requestIP?.(req)?.address
+    const loopback = gatePatch?.loopback ?? (ip === undefined || ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1')
+    // 本機瀏覽器的 cookie（0.64.1）：本機網址＋本機連線才算（0.66.0 合併時加 loopback）；跨來源的寫入由下面寫入前的 sameOrigin(req) 擋
+    const browser = local && loopback && browserLogin.valid(req.headers.get('cookie'), browserCookie(cfg0.port))
+    let g = gate(req.method, url.pathname, { jwt: jwt.ok, key, browser }, { dev, tailscale: gatePatch?.tailscale ?? cfg.tailscale === true, loopback })
+    reqVia = g.via
     // 測試埠的示意請求（body 帶 demo）：示意分支只改記憶體裡的示意資料或回一句話，讓 e2e 的示意模式跑得完；真的寫入照樣要金鑰（/approve 連示意都不放）
     if (!g.ok && dev && req.method === 'POST') {
       const peek = await req.clone().json().catch(() => null)
@@ -1931,7 +2207,7 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     if (!g.ok) return Response.json({ ok: false, error: g.text + why, text: g.text + why }, { status: g.status, headers: nocache })
     // 存取紀錄（0.63.60）：寫入一律記、讀 10 分鐘去重；測試埠的示意請求（via dev）不記：什麼都沒改，也不該寫進真資料夾的紀錄（安全審看到 e2e 留下的 3 筆）
     if (g.via !== 'dev') {
-      const tb = req.method === 'POST' && url.pathname === '/tables' ? tablesBrief(await req.clone().json().catch(() => null)) : {}
+      const tb = req.method === 'POST' && url.pathname === '/tables' ? tablesBrief(await req.clone().json().catch(() => null)) : req.method === 'POST' && ACT_PATHS.has(url.pathname) ? actBrief(url.pathname, await req.clone().json().catch(() => null), g.via) : {}
       const peer = g.via === 'jwt' ? {} : await peerProc(req, srv)
       if (accessShouldLog(accessSeen, { method: req.method, path: url.pathname, via: g.via, ...peer })) logAccess({ at: Date.now(), method: req.method, path: url.pathname, via: g.via, ...(highRisk(req.method, url.pathname, tb.op) ? { risk: 'high' } : {}), ...tb, ...(jwt.ok && jwt.email ? { email: jwt.email } : {}), ...peer })
     }
@@ -1950,7 +2226,7 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     if (!local) return html('只能在這台電腦用 127.0.0.1 登入', 403)
     const sid = browserLogin.redeem(url.searchParams.get('t'))
     if (!sid) return html('登入連結無效或過期（60 秒、只能用一次）：重跑 scripts/open_office.py', 401)
-    return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': `${BROWSER_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Strict`, ...nocache } })
+    return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': `${browserCookie(cfg0.port)}=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${BROWSER_SESSION_MS / 1000}`, ...nocache } })
   }
   // v2 預覽時期的網址（/v2/、/v2/?demo=12）：預覽已併進來，轉回首頁、參數照帶
   if (url.pathname === '/v2' || url.pathname === '/v2/') return new Response(null, { status: 302, headers: { location: '/' + url.search } })
@@ -1965,19 +2241,19 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     // 這個請求能不能在手機核准（JWT 驗過的手機頁、access 設好、沒被關）；不能的話每張允許卡寫清楚原因、不給按鈕（0.63.54）
     const auth = jwt ?? (await phoneAuth(req.headers)), offWhy = phoneOffWhy(auth, config())
     const offCards = <T extends { people: any[] }>(r: T, now = Date.now()): T => ({ ...r, people: r.people.map(p => { const info = phoneOffCard(p, offWhy, now); return info === p.approvalInfo ? p : { ...p, approvalInfo: info, caps: p.caps ? { ...p.caps, approve: !!info?.options.length } : p.caps } }) })
-    if (n !== null) return json({ ...offCards(demoRoster(Math.max(0, Math.min(400, Math.floor(Number(n)) || 0)))), now: Date.now() })
+    if (n !== null) return json({ ...offCards(demoRoster(Math.max(0, Math.min(400, Math.floor(Number(n)) || 0)), Date.now(), bigTeam(url.searchParams.get('bigteam')))), now: Date.now() }) // bigteam：一隊 12 人（或 bigteam=N 人）看分桌（0.65.15，只給畫面看）
     if (auth.ok) phoneSeenAt = Date.now() // 手機頁（JWT 驗過）在看：詢問送來手機（A-2）
     const r = rosterForState() // 1 秒快取（0.63.60）
     tickHandovers()
-    tickMeetings()
-    const ho = handoverView(), mv = meetingView()
-    const inMeet = new Set(mv.on.flatMap(m => m.ids))
+    const ho = handoverView()
     return json({
       ...r,
       now: Date.now(), // 伺服器時間（0.63.56）：手機算允許卡倒數用（approvalInfo.deadline − now），不靠手機自己的時鐘
-      people: offCards(r).people.map(p => (inMeet.has(p.id) ? { ...p, meeting: true } : p)),
-      tables: r.tables.map(t => { const m = mv.on.find(x => x.table === t.id); return { ...t, ...(ho.tables.includes(t.id) ? { handover: true } : {}), ...(m ? { meeting: m.topic, meetingId: m.id } : {}) } }),
-      helpers: helperView(Date.now(), r), handovers: ho, meetings: { done: mv.done }, stuck: stuckView(),
+      people: offCards(r).people,
+      tables: r.tables.map(t => ({ ...t, ...(ho.tables.includes(t.id) ? { handover: true } : {}) })),
+      helpers: helperView(Date.now(), r), handovers: ho, stuck: stuckView(),
+      autoAllow: autoView(), autoChanges: autoChangesView(), alerts: alertsView(), // 0.64.1：橫幅、名牌 ⚡、設定被改時的 toast、紀錄檔告警
+      ...(agyPythonGone() ? { agyPyGone: true } : {}), // 0.65.1：agy 外掛用的 python 不在了：hook 全失效、agy 會從名冊消失，所以頂端也提示（不只狀態卡）
       codexHandoffs: codexHandoffs(), codexAway: withPinnedSeat(codexAway(new Set(r.people.map(p => p.id)))), // Codex 交給 App／接回後台（0.63.28）
       ...releaseReserved(r.people.map(p => p.id)),
     })
@@ -1985,7 +2261,7 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
   // Desktop 面板長什麼樣（hooks/v2panel.ts）：/panel.svg?w=900&h=700，帶 demo=N 用示意資料；只讀
   if (url.pathname === '/panel.svg') {
     const n = url.searchParams.get('demo')
-    const j = n !== null ? demoRoster(Math.max(0, Math.min(400, Math.floor(Number(n)) || 0))) : roster()
+    const j = n !== null ? demoRoster(Math.max(0, Math.min(400, Math.floor(Number(n)) || 0)), Date.now(), bigTeam(url.searchParams.get('bigteam'))) : roster()
     const px = Math.max(200, Math.min(3000, Number(url.searchParams.get('w')) || 900))
     const ph = Number(url.searchParams.get('h')) || undefined
     const { svg } = v2PanelSvg(j.people, j.tables, { frame: Math.floor(Date.now() / 250), pxWidth: px, pxHeight: ph })
@@ -2005,7 +2281,7 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: head })
     return new Response(Bun.file(p), { headers: { 'content-type': ({ png: 'image/png', webp: 'image/webp', json: 'application/json' } as Record<string, string>)[asset[2]], ...head } })
   }
-  if (req.method === 'POST' && ['/command', '/upload', '/move', '/tables', '/table-say', '/table-reply', '/table-note', '/table-meet', '/table-meet-end', '/handover', '/table-boss', '/table-team', '/helper', '/helper-keep', '/stuck', '/effort', '/perm', '/codex-handoff', '/approve', '/hire', '/summon', '/model', '/key', '/fire', '/staffing', '/schedule'].includes(url.pathname)) {
+  if (req.method === 'POST' && ['/command', '/upload', '/move', '/tables', '/table-say', '/table-reply', '/table-note', '/handover', '/table-boss', '/table-team', '/helper', '/helper-keep', '/stuck', '/effort', '/perm', '/codex-handoff', '/approve', '/hire', '/summon', '/model', '/key', '/fire', '/staffing', '/schedule', '/auto-allow', '/alerts-ack'].includes(url.pathname)) {
     if (!sameOrigin(req)) return new Response('forbidden', { status: 403 })
     // 審查 photo ④：讀 body 時就限大小（照片的 base64 約 8 MB×4/3），不先整包解析 JSON 再查
     const photoPath = url.pathname === '/upload' || url.pathname === '/table-say'
@@ -2025,10 +2301,12 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
         : json({ ok: false, ...(d.state === 'unsure' ? { unsure: true } : {}), error: d.text }, d.state === 'unsure' ? 202 : 400) // 逾時＝不確定（第三輪順手）
     }
     if (url.pathname === '/upload') {
-      const img = id ? b64Photo(b.data) : undefined
-      const d: Delivery = img ? await sendPhoto(id, typeof b.text === 'string' ? b.text : '', img) : { state: 'failed', text: '送出的資料不對' }
-      if (d.state !== 'failed') ccBoss([id], `${typeof b.text === 'string' && b.text.trim() ? b.text.trim() + ' ' : ''}（附一張照片）`)
-      return d.state === 'sent' ? json({ ok: true, text: photoSentText(crew().people.find(c => c.id === id), d) })
+      // data：字串（舊頁面，一張）或陣列（0.65.1 新頁面，最多 4 張）
+      const imgs = id ? b64Photos(b.data) : undefined
+      const d: Delivery = imgs === 'many' ? { state: 'failed', text: `一次最多 ${PHOTOS_MAX} 張` } : imgs ? await sendPhotos(id, typeof b.text === 'string' ? b.text : '', imgs) : { state: 'failed', text: '送出的資料不對' }
+      const n = Array.isArray(imgs) ? imgs.length : 1
+      if (d.state !== 'failed') ccBoss([id], `${typeof b.text === 'string' && b.text.trim() ? b.text.trim() + ' ' : ''}（附${n > 1 ? ` ${n} 張` : '一張'}照片）`)
+      return d.state === 'sent' ? json({ ok: true, text: photoSentText(crew().people.find(c => c.id === id), d, n) })
         : json({ ok: false, ...(d.state === 'unsure' ? { unsure: true } : {}), error: d.text }, d.state === 'unsure' ? 202 : 400)
     }
     // 換座位、改協作桌：示意模式（帶 demo）只改記憶體裡的示意座位表
@@ -2037,20 +2315,26 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
       // 示意座位表回到預設（只有示意模式；e2e 每次開頭用，同一個伺服器連跑才不會越拖越少人）
       if (demo && url.pathname === '/tables' && b.op === 'reset') { demoStores.delete(Math.floor(Number(b.demo)) || 0); return json({ ok: true, text: '示意座位表回到預設' }) }
       const S = demo ? demoStore(Math.floor(Number(b.demo)) || 0) : office()
-      const online = demo ? undefined : new Set(roster().people.map(p => p.id)) // 「有人坐」看現在誰在線（0.62.18）
+      const ppl = demo ? undefined : roster().people // 名冊叫一次：在線判斷和名牌共用（測試員 0.65.2 小地方 1）
+      const online = ppl ? new Set(ppl.map(p => p.id)) : undefined // 「有人坐」看現在誰在線（0.62.18）
       // 刪桌前先留一份（0.63.60，桌 2 消失調查）：刪成功才寫進 office-<port>.deleted.jsonl，誤刪可以照這份還原
-      const gone = !demo && url.pathname === '/tables' && b.op === 'delete' ? tableSnapshot(S, +b.id) : undefined
-      const r = url.pathname === '/move' ? moveSeat(S, id, String(b.seat ?? ''), online) : editTables(S, b, online)
-      if (r.ok && gone) saveDeletedTable(gone)
+      // 改小（0.65.2，顧問條件）：按第二次真的移出人時，也先留一份（帶 shrink：原本幾人、改成幾人），跟刪桌同一個檔
+      const shrinking = !demo && url.pathname === '/tables' && b.op === 'edit' && b.size !== undefined
+      const gone = !demo && url.pathname === '/tables' && (b.op === 'delete' || shrinking) ? tableSnapshot(S, +b.id) : undefined
+      const plates = new Map((ppl ?? demoPeople(Math.floor(Number(b.demo)) || 0, MODE_TEXT)).map((p: any) => [p.id, String(p.plate ?? p.name ?? p.id)]))
+      const r = url.pathname === '/move' ? moveSeat(S, id, String(b.seat ?? ''), online) : editTables(S, b, online, pid => plates.get(pid) ?? pid)
+      if (r.ok && gone && b.op === 'delete') saveDeletedTable(gone)
+      if (r.ok && gone && shrinking && 'moving' in r && r.moving?.length) saveDeletedTable({ ...gone, shrink: { from: gone.table.size, to: +b.size, moved: r.moving } })
       if (r.ok && !demo) saveStore(officeFile(), S)
       if (r.ok && !demo && b.op === 'delete') sweepChat(S, Date.now(), true) // 解散協作桌：這桌的聊天紀錄一起清掉（使用者特別交代）
       return json(r)
     }
     if (url.pathname === '/table-say') {
       const demo = b.demo !== undefined && b.demo !== null ? Math.floor(Number(b.demo)) || 0 : undefined
-      const img = b.data === undefined ? undefined : b64Photo(b.data)
-      if (b.data !== undefined && !img) return json({ ok: false, text: '送出的資料不對', sent: [] })
-      return json(await sayToTable(Number(b.table), typeof b.text === 'string' ? b.text : '', demo, Date.now(), img))
+      const imgs = b.data === undefined ? undefined : b64Photos(b.data) // 字串或陣列（0.65.1），跟 /upload 一樣
+      if (imgs === 'many') return json({ ok: false, text: `一次最多 ${PHOTOS_MAX} 張`, sent: [] })
+      if (b.data !== undefined && !imgs) return json({ ok: false, text: '送出的資料不對', sent: [] })
+      return json(await sayToTable(Number(b.table), typeof b.text === 'string' ? b.text : '', demo, Date.now(), imgs))
     }
     if (url.pathname === '/table-reply') {
       const demo = b.demo !== undefined && b.demo !== null ? Math.floor(Number(b.demo)) || 0 : undefined
@@ -2071,6 +2355,12 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     }
     // 自動多開幫手（第 13 項）：使用者答覆主管的請求、留著快被關的幫手；示意模式什麼都不做
     // 0.63.4 新員工卡在確認畫面：使用者在手機卡片上點選項（只接受正卡住的紀錄、卡片上列出的選項；hr.ts pressStuck）
+    if (url.pathname === '/alerts-ack') return json(ackAlert(String(b.id ?? '')))
+    if (url.pathname === '/auto-allow') {
+      if (b.demo !== undefined && b.demo !== null) return json({ ok: true, text: '（示意）會改自動允許' })
+      const by: AutoSource = reqVia === 'jwt' ? { via: 'jwt', ...(jwt?.email ? { email: jwt.email } : {}) } : { via: 'key', ...(await peerProc(req, srv)) }
+      return json(changeAutoAllow(b, by))
+    }
     if (url.pathname === '/stuck') {
       if (b.demo !== undefined && b.demo !== null) return json({ ok: true, text: `（示意）會替他按「${String(b.label ?? b.opt ?? '')}」` })
       return json(await pressStuck(String(b.id ?? ''), String(b.opt ?? '')))
@@ -2078,11 +2368,6 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     if (url.pathname === '/helper' || url.pathname === '/helper-keep') {
       if (b.demo !== undefined && b.demo !== null) return json({ ok: true, text: url.pathname === '/helper' ? `（示意）${b.op === 'yes' ? (b.ask === 'demo-ask-art' ? '會開一位 Codex 生圖幫手' : '會開一位幫手') : '不加幫手'}` : '（示意）留著' })
       return json(url.pathname === '/helper' ? answerAsk(String(b.ask ?? ''), b.op === 'yes') : keepHelper(String(b.sid ?? '')))
-    }
-    if (url.pathname === '/table-meet' || url.pathname === '/table-meet-end') {
-      if (b.demo !== undefined && b.demo !== null) return json({ ok: true, text: url.pathname === '/table-meet' ? `（示意）會開會：${String(b.topic ?? '')}` : '（示意）結束會議' })
-      if (url.pathname === '/table-meet-end') return json(endMeeting(String(b.id ?? '')))
-      return json(meetAtTable(Number(b.table), String(b.topic ?? ''), Array.isArray(b.ids) ? b.ids.filter((x: unknown): x is string => typeof x === 'string') : []))
     }
     if (url.pathname === '/table-note') {
       const demo = b.demo !== undefined && b.demo !== null ? Math.floor(Number(b.demo)) || 0 : undefined
@@ -2094,23 +2379,33 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     }
     if (url.pathname === '/hire') {
       // 招 Codex（0.62.20）：先只能當員工（Codex 的 office_profile 改不了身分）
-      if (b.agent === 'codex' && b.role === 'manager') return json({ ok: false, text: '主管只能是 Claude（使用者 2026-11-24 決定）；Codex 可以當員工或行政' })
+      if ((b.agent === 'codex' || b.agent === 'agy') && b.role === 'manager') return json({ ok: false, text: `主管只能是 Claude（使用者 2026-11-24 決定）；${b.agent === 'agy' ? 'agy' : 'Codex'} 可以當員工或行政` })
       // F-5（0.63.56）：不是手機頁（JWT）招的，沒指定模式就用手動（default）；要 auto 得明講。手機頁照舊預設 auto
-      const hp = hirePerm(b, !!jwt?.ok)
+      const hp = hirePerm(b, reqVia)
       if (!hp.ok) return json({ ok: false, error: hp.text, text: hp.text }, 403)
       b = hp.b
-      if (b.agent !== 'codex') return json(hireAt(b, Date.now(), hire))
-      if (process.platform === 'win32') return json(hireAt(b, Date.now(), hire)) // 0.64.6：Windows 開成 Codex 視窗（hireWindows → hireCodexWin），沒有 tmux 的開頭檢查
+      // Windows（0.64.0／0.64.5／0.64.6）：Claude、Codex、agy 都開成視窗（hr.ts hire → hireWindows），沒有 tmux 的開頭檢查；Mac／Linux 照舊 tmux
+      if (process.platform === 'win32') return json(hireAt(b, Date.now(), withHireRecord(hireFns?.claude ?? hire, reqVia)))
+      if (b.agent === 'agy') { // 0.65.0：agy 開在 tmux；一開就結束一樣回失敗
+        let agp: string | undefined
+        const r = hireAt(b, Date.now(), withHireRecord((bb, o) => { const x = (hireFns?.agy ?? hireAgy)(bb, { ...o, hold: true }); agp = x.sid; return x }, reqVia))
+        if (!r.ok || !agp) return json(r)
+        const st = await (hireFns?.started ?? codexStarted)(`po-${agp}`, undefined, undefined, undefined, 'agy')
+        if (!st.ok) dropFailedHire(agp)
+        return json(st.ok ? r : { ok: false, text: st.text })
+      }
+      if (b.agent !== 'codex') return json(hireAt(b, Date.now(), withHireRecord(hireFns?.claude ?? hire, reqVia)))
       // Codex 一開就結束（設定檔壞了、沒登入…）要回失敗，附畫面最後幾行和結束碼（0.63.56）
       let cxp: string | undefined
-      const r = hireAt(b, Date.now(), (bb, o) => { const x = hireCodex(bb, { ...o, hold: true }); cxp = x.sid; return x })
+      const r = hireAt(b, Date.now(), withHireRecord((bb, o) => { const x = (hireFns?.codex ?? hireCodex)(bb, { ...o, hold: true }); cxp = x.sid; return x }, reqVia))
       if (!r.ok || !cxp) return json(r)
-      const st = await codexStarted(`po-${cxp}`)
+      const st = await (hireFns?.started ?? codexStarted)(`po-${cxp}`)
+      if (!st.ok) dropFailedHire(cxp)
       return json(st.ok ? r : { ok: false, text: st.text })
     }
     // 手機叫角色、開專案（設計 windows-hire 4.）：門檻同招聘（手機預設 auto、本機程式預設手動）
     if (url.pathname === '/summon') {
-      const hp = hirePerm(b, !!jwt?.ok)
+      const hp = hirePerm(b, reqVia)
       if (!hp.ok) return json({ ok: false, error: hp.text, text: hp.text }, 403)
       const r = summonAt(hp.b)
       return json(r, r.ok || r.need || r.online ? 200 : 400)
@@ -2119,9 +2414,9 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
     // 辦公室裡按允許（0.63.51）：只有手機頁（Cloudflare Access 的使用者）能按
     if (url.pathname === '/approve') {
       if (b.demo !== undefined && b.demo !== null) return json({ ok: true, text: b.key === 'allow' ? '（示意）會允許這一次' : '（示意）會拒絕' })
-      const auth = await phoneAuth(req.headers)
-      if (!auth.ok) return json({ ok: false, text: `只能從手機頁按（${auth.why}）` }, 403) // A-1：只認 Access 的 JWT
-      return json(await approveAt(b))
+      // 0.64.1：JWT（手機頁）或本機金鑰（gate 已驗過、只收本機連線）都可以按
+      if (reqVia !== 'jwt' && reqVia !== 'key') return json({ ok: false, text: '只能從手機頁或電腦面板按' }, 403)
+      return json(await approveAt(b, Date.now(), reqVia === 'key' ? 'key' : 'phone'))
     }
     // Codex 交給 App／接回後台（0.63.28）：接回的人可能不在名冊上（已經在 App 關掉），所以放在「在不在線」之前
     if (url.pathname === '/codex-handoff') {
@@ -2177,16 +2472,20 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
       if (fr.ok) unseat(id)
       return json(fr)
     }
-    if (who.kind) return json({ ok: false, text: 'agy 不能從這裡換智力、打斷或解雇' })
+    // agy（0.65.0）：開在 tmux 的（從辦公室招的）能打斷、解雇；Gemini App、一般終端機的回原因。智力不能換
+    if (who.kind === 'agy') {
+      if (url.pathname === '/model') return json({ ok: false, text: 'agy 的智力要在 agy 裡換' })
+      if (url.pathname === '/key') return json(await withPane(id, () => agyKey(id, String(b.key ?? ''))))
+      const fr = await withPane(id, () => agyFire(id))
+      if (fr.ok) unseat(id)
+      return json(fr)
+    }
+    if (who.kind) return json({ ok: false, text: '不能從這裡換智力、打斷或解雇' })
     if (url.pathname === '/model') return json(await withPane(id, () => setModel(id, String(b.model ?? ''))))
     if (url.pathname === '/key') return json(await withPane(id, () => pressKey(id, String(b.key ?? ''))))
     const fr = b.keep === true ? await closeSession(id) : await fire(id) // keep＝關掉（可 --resume，設計 windows-hire 6.）
     if (fr.ok) unseat(id)
     return json(fr)
-  }
-  if (url.pathname === '/meeting.json') {
-    if (url.searchParams.get('demo') !== null) return json({ ok: true, topic: '（示意）本週計畫', label: '示意桌', text: '# （示意）本週計畫：方案\n- 參與：主管、員工 A、員工 B\n\n## 整合\n（示意）先做報價，週五交。\n\n## 待你決定\n（示意）要不要含運費' })
-    return json(meetingResult(url.searchParams.get('id') ?? ''))
   }
   if (url.pathname === '/table-notes.json') {
     const n = url.searchParams.get('demo'), t = Number(url.searchParams.get('table'))
@@ -2215,10 +2514,26 @@ async function handleReq(req: Request, srv?: PeerIP): Promise<Response> {
   // 外掛問的（0.63.53）：手機（JWT 驗過）有沒有在看；手機按的決定（只回伺服器自己記下的）
   if (url.pathname === '/phone-live') return json(phoneLive())
   if (url.pathname === '/approve-result') return json(approveResult(url.searchParams))
+  // 0.64.1：外掛的等待端問「我開著自動允許嗎」（JWT 或金鑰；只回 on，不回別人的設定）
+  // 0.64.1：最近 20 筆允許（從 approve-log 檔尾往回讀，最多 256 KB）
+  if (url.pathname === '/approve-recent') {
+    let tail = ''
+    try {
+      const f = approveLogFile(), size = statSync(f).size, from = Math.max(0, size - 256 * 1024)
+      const fd = openSync(f, 'r')
+      try { const buf = Buffer.alloc(size - from); readSync(fd, buf, 0, buf.length, from); tail = buf.toString('utf8') } finally { closeSync(fd) }
+    } catch {}
+    return json({ ok: true, items: recentAllows(tail) })
+  }
+  if (url.pathname === '/auto-allow' && req.method === 'GET') {
+    const id = url.searchParams.get('id') ?? ''
+    return json({ ok: true, on: !!id && autoOn(autoAllowNow(), id) })
+  }
   if (url.pathname === '/chat.json') {
     const id = url.searchParams.get('id') ?? ''
     const who = online(id)
     if (!who) return json(awayChat(id, num('before'), num('after'), num('limit')))
+    if (who.kind === 'agy') return json(agyChat(who.id, num('before'), num('after'), num('limit')))
     if (who.kind) return json({ ...codexChat(who.id, num('before'), num('after'), num('limit')), ...(appCodex(who.id) ? { readOnly: true } : {}) }) // S-1
     return json(chatOf(who.id, num('before'), num('after'), num('limit')))
   }
@@ -2247,13 +2562,6 @@ export const helperDeps: HelperDeps = {
 }
 initHelpers(helperDeps)
 
-initMeetings({
-  base: BASE,
-  port: () => config().port,
-  office: () => ({ people: crew().people }),
-  sendCommand: (id, text) => sendCommand(id, text),
-})
-
 initHandover({
   base: BASE,
   port: () => config().port,
@@ -2280,8 +2588,11 @@ if (import.meta.main) {
   startShiftClock()
   startHelperClock()
   sweepUploads(); setInterval(() => sweepUploads(), 3600e3) // 照片 7 天清：定時（審查 photo 次要；原本只在下一次傳照片時才掃）
+  { const to = retireMeetings(BASE, cfg.port); if (to) console.log(`開會功能拿掉了：舊的 meetings-${cfg.port}.json 改名成 ${to}（不再讀；要退版改回原名）`) }
+  // 叫醒閒著的 agy：啟動時每個收件夾檔現在的大小當起點（舊的行不叫），之後每 2 秒看一次
+  agyWatch.start(); setInterval(() => { agyWatch.tick().catch(() => undefined) }, WAKE_EVERY_MS)
   resetAppTabs(appTabsFile()) // 關分頁解雇：停機那段沒看著，累積從零算（0.63.27）
-  setInterval(() => { try { tickHandovers(); tickMeetings() } catch {} }, 30e3)
+  setInterval(() => { try { tickHandovers() } catch {} }, 30e3)
   // 面板唯讀的共用筆記快照：每分鐘替每張協作桌更新一次
   setInterval(() => { try { for (const t of office().tables) tableNotes(t.id) } catch {} }, 60e3)
   // Codex 傳話的待記（0.63.12，審查第 4 項）：沒人開手機也每 5 秒記一次，座位照送出後幾秒內的；roster() 裡會 drain
@@ -2293,6 +2604,7 @@ if (import.meta.main) {
   const dm = devMode(process.env.PO_DEV, cfg.port)
   if (dm.ignored) console.error(`pixel-office: PO_DEV=1 只在測試埠 8781／8782 生效，${cfg.port} 不理`)
   serverKey()
+  startLogGuard() // 0.64.1：紀錄檔設 uappnd、比對大小
   Bun.serve({ hostname: '127.0.0.1', port: cfg.port, fetch: (req, server) => handle(req, server) })
   console.log(`pixel-office remote (${process.env.PO_CONFIG || 'remote.json'}): http://127.0.0.1:${cfg.port}  owners=${cfg.owners.join(',') || '(not set: requests via Cloudflare all get 403)'}  configDirs=${cfg.configDirs?.join(',') ?? '(all)'}`)
 }

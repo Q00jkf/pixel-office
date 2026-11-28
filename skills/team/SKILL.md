@@ -59,6 +59,7 @@ description: "Multi-session collaboration: calling or opening a role's session, 
 - 對方不在線：外掛把信存進辦公室信箱（回覆會寫 saved it to its mailbox），對方以同名或同職稱上線時由對方的外掛送進它的對話，24 小時內有效——不用重送。回覆沒說存了（同名多人、被拒）才寫 `peer-reply-<自己的名稱>.md` 到專案根目錄，請使用者轉交。
 - 開新 session 由使用者決定（多花 token 是他的成本）；未經允許不開 subagent。
 - `office_roster` 一次給每個人的名牌、職稱、主管／員工、ListAgents 名稱、正在做什麼——**先看它，不要逐張讀角色卡**。名單是即時畫面，權責以 `collab.md` 為準。
+- **不替其他 session 打字**：傳話一律走 `SendMessage`／`office_send`（收件夾），不對別人的視窗 `tmux send-keys`、不 attach 進去打字。唯讀看畫面（`capture-pane`）可以，對話內容不帶進紀錄。**唯一的例外：辦公室叫醒 tmux 裡閒著的 agy，只打固定一句**——伺服器看到收件夾有新訊息，而且那位是辦公室招進 tmux 的 agy、真的閒著（狀態閒著超過 3 秒、畫面最下面是 `? for shortcuts`、輸入框空、沒在轉圈、不在確認畫面或捲動模式、10 秒內沒人在那個視窗按鍵、60 秒內沒叫過），才在它的輸入框打程式寫死的「（辦公室）收件夾有新訊息，請照收件夾的內容處理」＋Enter；傳話內容照舊由 agy 的 hook 從收件夾塞進對話。這是伺服器自己做的，session 不要自己仿照去打字。
 
 ## 本機呼叫辦公室伺服器（手機版，0.63.56 起要金鑰）
 
@@ -84,7 +85,13 @@ po http://127.0.0.1:8767/command '{"id":"<session id>","text":"<要說的話>"}'
 ```
 
 - 金鑰由伺服器第一次啟動時產生（`~/.claude/pixel-office/local-key`，Mac／Linux 權限 600；Windows 沒有這種權限，不檢查）。不要貼進對話、檔案、commit 或 issue；不要改它的權限（太寬伺服器就不用它，本機呼叫全部回 401）。
-- 沒帶金鑰回 401「還沒登入…」。使用者要用這台電腦的瀏覽器看：請他跑 `python <pixel-office>/scripts/open_office.py`（一次性登入連結，0.64.1），不要把金鑰給瀏覽器。
-- `/approve`（按允許）、`/stuck`（替新員工按確認畫面）、`/perm`（換模式）只能在經 Cloudflare 登入的手機頁按，帶金鑰也回 403：這三個要使用者本人。
-- `/hire`、`/helper`、`/perm`、`/stuck` 每次都記一筆，用金鑰的本機呼叫也每次都記（`~/.claude/pixel-office/access-log.jsonl`：時間、端點、來源程序）。
+- 沒帶金鑰回 401「還沒登入…」。使用者要用這台電腦的瀏覽器看：請他跑 `python <pixel-office>/scripts/open_office.py`（一次性登入連結，0.64.1），不要把金鑰給瀏覽器。瀏覽器登入（cookie）只在 127.0.0.1 網址、本機連線算數，而且不能按允許、選項、換權限、自動允許、換模型和投入程度（0.66.0）。
+- 帶金鑰能打的端點：頁面、程式、圖以外的端點都收本機金鑰（`remote/gate.ts` 的 `gate`）。其中 `/approve`（按允許）、`/stuck`（替新員工按確認畫面）、`/perm`（換模式）、`/auto-allow`（自動允許）、`/model`、`/effort`（換模型、投入程度）用金鑰時**只收本機連線**（127.0.0.1／::1，`KEY_LOOPBACK_ONLY`）：從別台轉進來的回 403。手機頁（JWT）不受這條限制。
+- 存取紀錄（`~/.claude/pixel-office/access-log.jsonl`：時間、端點、身分、來源程序，不記內容）：寫入（POST 等）每次都記，讀同一組 10 分鐘記一筆（`accessShouldLog`）；測試埠沒帶身分的請求（via `dev`）和頁面、程式、圖這類公開檔（via `open`）不記。`/approve`、`/stuck`、`/perm`、`/auto-allow`、`/model`、`/effort`、`/hire`、`/summon`、`/helper`，以及 `/tables` 的刪桌、改桌，另外標成高風險（`risk: high`，`HIGH_RISK`）。
+- 招人（`POST /hire`，0.65.6 起；使用者 2026-11-27「電腦也要能招自動模式」）：
+  - **沒帶 `perm` 就是手動模式**（`default`），不會自動略過允許。
+  - 要自動就明講 `"perm": "auto"`，例：`po -X POST -H 'content-type: application/json' -d '{"name":"<名牌>","perm":"auto","task":"<交代>"}' http://127.0.0.1:8767/hire`。Codex 加 `"agent":"codex"`，一樣用 `"perm":"auto"`。
+  - 帶金鑰只能選 `default`、`plan`、`read-only`、`auto`；`acceptEdits`、`bypassPermissions` 回 403（要使用者在手機上招）。
+  - **agy 不吃 `perm` 這一欄**：agy 自不自動看 Gemini 的全機設定（`~/.gemini/config/config.json` 的 `permissionPreset`），招聘時指定不了。
+  - 用金鑰招、招聘時和現在都是 auto 的人，狀態卡多一行「電腦招的・自動模式」（名牌不加記號；agy 不顯示）。存取紀錄的 `/hire` 那筆記 `agent`、`perm`、`name`，不記交代內容。
 - 測試埠（8781／8782）用 `PO_DEV=1 PO_PORT=8782 bun remote/server.ts` 開，可以不帶金鑰；其他埠設了 `PO_DEV` 也不理。

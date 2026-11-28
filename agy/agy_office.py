@@ -1,10 +1,12 @@
 """Antigravity CLI（agy）↔ 像素辦公室。這個資料夾本身就是一個 agy 外掛（plugin.json、hooks.json、mcp_config.json、skills/）。
 
 用法：
-  python agy_office.py install     移除舊版全域 hook，`agy plugin install` 這個資料夾（要先關掉所有 agy 視窗）
-  python agy_office.py uninstall   `agy plugin uninstall pixel-office`＋移除舊版全域 hook
-  python agy_office.py send <收件者> <訊息> [--from <寄件者>]   給 Claude session 用（agy 用 MCP 工具 office_send）
-                                   收件者是 agy → 收件夾，agy 下次動作時塞進對話（閒著叫不醒）
+  python3 agy_office.py install    移除舊版全域 hook，把這個資料夾複製到 ~/.claude/pixel-office/agy/plugin/、
+                                   指令裡的 python 換成跑 install 的直譯器（絕對路徑），再 `agy plugin install` 那份（要先關掉所有 agy 視窗）。
+                                   可以重複跑（覆蓋那份）；每次升級辦公室後要重跑
+  python3 agy_office.py uninstall  `agy plugin uninstall pixel-office`＋刪掉那份複製＋移除舊版全域 hook
+  python3 agy_office.py send [--from <寄件者>] <收件者> <訊息>   Claude 端 0.64.3 起由外掛的 office_send 工具代跑，沒有那個工具時才手動跑（agy 自己用 MCP 工具 office_send）
+                                   收件者是 agy → 收件夾，agy 下次動作時塞進對話（閒著的：辦公室招進 tmux 的由伺服器叫醒，其他叫不醒）
                                    收件者是 Claude session → commands/<session>.json，對方外掛每秒來拿
   python agy_office.py hook <事件>  agy 的 hooks.json 呼叫：寫狀態檔、收信、寄完等回信
   python agy_office.py mcp         agy 的 mcp_config.json 呼叫：stdio MCP server（office_profile／office_roster／office_send）
@@ -42,6 +44,21 @@ MAX_CHAIN = 5     # 沒有使用者介入時，最多自動續跑幾輪（防兩
 READ_TOOLS = re.compile(r"view|read|list|grep|search|find|glob|fetch|browser_get", re.I)
 SENT = re.compile(r"agy_office\.py\S*\s+send\s")  # agy 用 shell 跑 send（舊寫法）也算寄過信
 NAME_OK = re.compile(r"^[A-Za-z0-9]{1,12}$")       # 同辦公室名牌規則
+PLUGIN_COPY = DATA / "plugin"  # install 複製外掛到這裡（指令換成絕對路徑的直譯器）再 agy plugin install 這份
+MAC_AGY = Path("/Applications/Gemini.app/Contents/Helpers/agy")  # Gemini.app 內附的 agy（PATH 沒有時用）
+# Gemini App 的對話沒有 CLI 的 presence lock（在 antigravity-cli/ 底下）：最後一次 hook 後這麼久沒動靜就當離開（0.65.0，顧問 ② 條件 3）
+APP_IDLE_MS = 10 * 60000
+NO_UPDATE = {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}  # 辦公室自己啟動的 agy 一律不自動更新（使用者自己開的照常）
+
+
+def plugin_version(folder: Path = Path(__file__).resolve().parent) -> str:
+    """這份外掛的版號（plugin.json 的 version）；伺服器拿它跟 repo 比，舊了在狀態卡提醒重跑 install"""
+    return str(load(folder / "plugin.json").get("version") or "")
+
+
+def surface(d: dict, env=os.environ) -> str:
+    """app＝Gemini App 裡的對話（沒有工作區、或環境變數有 AGY_ENABLE_HUB，2026-11-26 實測），cli＝終端機的 agy"""
+    return "app" if not (d.get("workspacePaths") or []) or "AGY_ENABLE_HUB" in env else "cli"
 
 
 def status_file(cid: str) -> Path:
@@ -75,11 +92,18 @@ def live_crew() -> list:
     return out
 
 
-def plate(workspaces: list, cid: str) -> str:
-    """預設名牌：工作資料夾名的英數字（最多 12 字）；跟在線的 agy 撞名就接對話 id 前 4 碼"""
+def plate(workspaces: list, cid: str, app: bool = False) -> str:
+    """預設名牌：工作資料夾名的英數字（最多 12 字）；跟在線的 agy 撞名就接對話 id 前 4 碼。
+    Gemini App 的對話沒有工作資料夾：gemini 加對話 id 前 4 碼（使用者 2026-11-26 決定 gemini-＋4 碼，11-27 同意不帶連字號；辦公室名牌最多 10 字、名牌規則只收英數字，
+    所以不帶連字號：gemini7f3a；不用 cwd，App 的 cwd 可能是 / 或家目錄）。撞名改用 gem＋前 7 碼（一樣 10 字）"""
+    short = re.sub(r"[^A-Za-z0-9]", "", cid)
+    taken = lambda n: any(s.get("name") == n and s.get("id") != f"agy-{cid}" for s in live_crew())
+    if app:
+        base = f"gemini{short[:4] or 'app'}"
+        return f"gem{short[:7]}" if taken(base) and len(short) > 4 else base
     base = re.sub(r"[^A-Za-z0-9]", "", Path(str(workspaces[0])).name if workspaces else "")[:12] or "agy"
-    if any(s.get("name") == base and s.get("id") != f"agy-{cid}" for s in live_crew()):
-        base = base[:8] + re.sub(r"[^A-Za-z0-9]", "", cid)[:4]
+    if taken(base):
+        base = base[:8] + short[:4]
     return base
 
 
@@ -182,7 +206,7 @@ def deliver(to: str, text: str, frm: str) -> str:
         INBOX.mkdir(parents=True, exist_ok=True)
         with open(INBOX / f"{str(s['id'])[len('agy-'):]}.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"from": frm, "text": text, "at": now_ms()}, ensure_ascii=False) + "\n")
-        return f"Put in {s.get('name')}'s inbox: delivered on its next action (the user types, or its current turn ends); an idle agy cannot be woken"
+        return f"Put in {s.get('name')}'s inbox: delivered on its next action (the user types, or its current turn ends); an idle agy hired into the office tmux is woken by the office server when it is running; other idle agy wait for their next action"
     COMMANDS.mkdir(parents=True, exist_ok=True)
     reply = f"python \"{CLI}\" send {frm} \"<reply>\" --from <your ListAgents name>"
     enqueue_command(str(s["id"]), {
@@ -338,13 +362,24 @@ def hook(event: str) -> None:
             if event == "PostToolUse" and s.get("cpFile") and "office_" not in tool:  # 接手、登記、報到不算做事
                 s["cpWorked"] = True
             ws = d.get("workspacePaths") or []
+            cwd = str(d.get("cwd") or "")
+            if cwd in ws:  # 帶 --add-dir 時 workspacePaths 第一個可能是加進來的資料夾（2026-11-26 實測）：工作資料夾（cwd）放前面
+                ws = [cwd] + [w for w in ws if w != cwd]
+            surf = surface(d)
+            s.pop("leftIdle", None)  # App 逾時被標離開的同一段對話回來：同一個人、同一個座位（顧問 ② 條件 1）
+            tp = d.get("transcriptPath")
             s.update({
                 "id": f"agy-{cid}", "kind": "agy", "role": s.get("role", "staff"),
-                "name": s.get("name") or plate(ws, cid),
-                "title": s.get("title") or (Path(str(ws[0])).name[:16] if ws else "Antigravity"),
+                "name": s.get("name") or plate(ws, cid, surf == "app"),
+                # App 的預設職稱＝名牌（gemini7f3a 這種）：辦公室的名牌顯示職稱，寫「Gemini App」每段 App 對話都會同名；是 App 由小標「App」看
+                "title": s.get("title") or (s.get("name") or plate(ws, cid, True) if surf == "app" else Path(str(ws[0])).name[:16] if ws else "Antigravity"),
                 "titleAuto": s.get("titleAuto", True),
-                "mode": mode, "tool": tool, "updatedAt": now, "left": False,
+                "mode": mode, "tool": tool, "updatedAt": now, "hookAt": now, "left": False,
+                "surface": surf,
+                "pid": os.getppid(),  # hook 是 agy 的子程序：記 agy 本身，伺服器沿 ppid 找 tmux pane（招聘的 agy）
+                "pluginVersion": plugin_version(),
                 **({"cwd": str(ws[0])} if ws else {}),  # office_takeover 沒給 cwd 時用
+                **({"transcriptPath": tp} if isinstance(tp, str) and tp else {}),  # 完整對話；伺服器只認 ~/.gemini 底下的 transcript(_full).jsonl
             })
             if s.get("modeWas") != mode:
                 s["since"] = now
@@ -562,6 +597,13 @@ def mcp() -> None:
 
 # ---------------------------------------------------------------- 看守
 
+def alive(cid: str, s: dict, now: int = 0) -> bool:
+    """CLI：presence lock 鎖著；App：最後一次 hook 後 APP_IDLE_MS 內"""
+    if s.get("surface") == "app":
+        return (now or now_ms()) - int(s.get("hookAt") or s.get("updatedAt") or 0) < APP_IDLE_MS
+    return locked(cid)
+
+
 def watch() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     pidf = DATA / "watch.pid"
@@ -573,13 +615,15 @@ def watch() -> None:
             s = load(p)
             if not s or s.get("left"):
                 continue
-            if locked(p.stem[len("agy-"):]):
+            if alive(p.stem[len("agy-"):], s):
                 live += 1
                 s["updatedAt"] = now_ms()
                 if s.get("mode") == "done" and now_ms() - s.get("since", 0) > DONE_MS:
                     s.update(mode="idle", modeWas="idle", since=now_ms())
             else:
                 s["left"] = True
+                if s.get("surface") == "app":
+                    s["leftIdle"] = True  # 逾時不算真的離開：不發離開通知、不清釘選、不收人事令（顧問 ② 條件 2）
             try:
                 save(p, s)
             except OSError:
@@ -595,9 +639,12 @@ def watch() -> None:
 # ---------------------------------------------------------------- 安裝
 
 def agy_exe() -> str:
+    """PATH 的 agy → Gemini.app 內附的（Mac）→ Windows 的 %LOCALAPPDATA%\\agy\\bin\\agy.exe → agy；伺服器（remote/hr.ts agyBin）用同一個順序"""
     found = shutil.which("agy")
-    local = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
-    return found or (str(local) if local.exists() else "agy")
+    if found:
+        return found
+    cands = [MAC_AGY] + ([Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / "agy.exe"] if os.environ.get("LOCALAPPDATA") else [])
+    return next((str(c) for c in cands if c.is_file()), "agy")
 
 
 def drop_legacy() -> None:
@@ -611,19 +658,67 @@ def drop_legacy() -> None:
     print(f"Removed the old global hook (\"{PLUGIN}\" in {LEGACY_HOOKS})")
 
 
+PY_CMD = re.compile(r"^python(?=\s)")
+
+
+def with_python(node, exe: str):
+    """hooks.json／mcp_config.json 裡的 python 換成 exe。hook 的指令字串：路徑有空白才加引號——Windows 上加引號會被 agy 轉成 \\" 而失敗
+    （docs/使用說明.md agy 節，10 月實測），Mac 上加引號可以跑（2026-11-26 實測）；MCP 的 command 是單獨一欄、原樣放"""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "command" and isinstance(v, str):
+                v = exe if v == "python" else PY_CMD.sub(lambda _: f'"{exe}"' if re.search(r"\s", exe) else exe, v)
+            out[k] = with_python(v, exe)
+        return out
+    if isinstance(node, list):
+        return [with_python(v, exe) for v in node]
+    return node
+
+
+def build_copy(src: Path, dst: Path, exe: str) -> None:
+    """把外掛複製到 dst（整份覆蓋），指令裡的 python 換成 exe；repo 裡的檔不動（Windows 照樣用 python）"""
+    if src.resolve() != dst.resolve():
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.tmp"))
+    for name in ("hooks.json", "mcp_config.json"):
+        f = dst / name
+        save(f, with_python(load(f), exe))
+
+
+def in_venv() -> bool:
+    return sys.prefix != getattr(sys, "base_prefix", sys.prefix)
+
+
+def windows_space(exe: str, nt: bool = os.name == "nt") -> bool:
+    """Windows 上直譯器路徑含空白：hook 指令加引號會被 agy 轉成 \" 而失敗，不加引號又會從空白斷開，兩種都壞——install 直接拒絕（顧問 11/27 裁示 D）"""
+    return nt and bool(re.search(r"\s", exe))
+
+
 def install() -> None:
+    if in_venv():  # 虛擬環境一刪 hook 就全壞、沒人會發現（顧問 ① 條件 1）
+        sys.exit(f"This python is inside a virtual environment ({sys.prefix}). Run install with the system python3 instead, e.g. /usr/bin/python3 {Path(__file__).resolve()} install")
+    exe = os.path.abspath(sys.executable)  # 不解開符號連結：/opt/homebrew/bin/python3 這類路徑升級小版號後照樣在
+    if windows_space(exe):
+        sys.exit(f"This python's path has a space in it ({exe}). On Windows agy cannot run hooks from such a path (quoted or not), so nothing was installed. "
+                 "Install Python to a folder without spaces (e.g. C:\\Python312) and run install with that python.")
     drop_legacy()
     sync_cli()
-    r = subprocess.run([agy_exe(), "plugin", "install", str(Path(__file__).resolve().parent)])
+    build_copy(Path(__file__).resolve().parent, PLUGIN_COPY, exe)
+    print(f"Python for hooks/MCP: {exe}")
+    print(f"Plugin copied to: {PLUGIN_COPY}")
+    r = subprocess.run([agy_exe(), "plugin", "install", str(PLUGIN_COPY)], env={**os.environ, **NO_UPDATE})
     if r.returncode:
-        sys.exit("agy plugin install failed: most likely an agy window is open and holds the plugin folder. Close all agy windows and run again")
-    print("Takes effect in newly opened agy windows.")
+        print(f"agy plugin install: failed (exit {r.returncode})")
+        sys.exit("Most likely an agy window (or Gemini.app) is open and holds the plugin folder. Close them all and run again")
+    print("agy plugin install: OK. Takes effect in newly opened agy windows. Run install again after every pixel-office update.")
 
 
 def uninstall() -> None:
     drop_legacy()
-    subprocess.run([agy_exe(), "plugin", "uninstall", PLUGIN])
-    print(f"{DATA} is kept (safe to delete).")
+    r = subprocess.run([agy_exe(), "plugin", "uninstall", PLUGIN], env={**os.environ, **NO_UPDATE})
+    shutil.rmtree(PLUGIN_COPY, ignore_errors=True)
+    print(f"agy plugin uninstall: {'OK' if r.returncode == 0 else f'exit {r.returncode}'}; removed {PLUGIN_COPY}. {DATA} is kept (safe to delete).")
 
 
 if __name__ == "__main__":
@@ -647,7 +742,7 @@ if __name__ == "__main__":
             frm = " ".join(args[i + 1:i + 2]) or frm
             args = args[:i] + args[i + 2:]
         if len(args) < 2:
-            sys.exit("Usage: send <to> <message> [--from <sender>]")
+            sys.exit("Usage: send [--from <sender>] <to> <message>")
         try:
             print(deliver(args[0], " ".join(args[1:]), frm))
         except ValueError as e:

@@ -109,11 +109,7 @@ Run several projects at once, each with its own manager: the manager's room hold
 
 ### Meetings
 
-Say "let's have a meeting" to have several sessions work out a plan together; invited coworkers walk into the meeting room and return to their desks when it ends.
-
-<img src="docs/meeting.png" alt="Meeting: dev, impl, test, pm and Antigravity's research sit in the meeting room; the TEAM dev desks are empty" width="720">
-
-<sub>The 5 invitees (including department lead ★dev and Antigravity's research) sit in the meeting room and the TEAM dev desks are empty; everyone else keeps working at their desk.</sub>
+Say "let's have a meeting" to have several sessions work out a plan together, following skill `team`'s `meet.md`. The office picture no longer shows meetings (the meeting-room walk and table meetings were removed on 2026-11-27).
 
 ## More
 

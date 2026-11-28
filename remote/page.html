@@ -76,6 +76,8 @@
   #menu .mbtn small { display: block; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #menu .mbtn:disabled { opacity: .5; }
   #menu .note { color: var(--dim); font-size: 13px; margin-bottom: 6px; }
+  #hr .note { color: var(--dim); font-size: 13px; margin: 4px 0 6px; }
+  #hr .note.bad { color: #e0453a; font-weight: 600; } /* 0.65.1：外掛已知有問題 */
   #menu .shift { border: 1px solid #ccd; border-radius: 8px; padding: 8px; margin: 6px 0; background: #fff; }
   #menu .shift.off { opacity: .55; }
   #chat { position: fixed; inset: 0; z-index: 5; display: none; flex-direction: column; background: var(--bg); }
@@ -104,6 +106,16 @@
   #chsay textarea { flex: 1; min-height: 2.4em; max-height: 160px; font: 16px/1.4 system-ui, "Noto Sans TC", sans-serif; padding: 6px 10px; border: 1px solid var(--dim); border-radius: 16px; resize: none; }
   #chsay button { border: 0; border-radius: 16px; padding: 0 14px; background: var(--bar); color: #fff; font: inherit; font-size: 15px; }
   #chsay #chphoto { background: #fff; border: 1px solid var(--dim); color: inherit; padding: 0 10px; }
+  /* 圖文一起送（0.65.1）：輸入框上方的縮圖（一次一張），✕ 拿掉 */
+  .attbar { display: flex; align-items: center; gap: 8px; padding: 6px 0 0; }
+  #chat .attbar { padding: 6px 12px 0; background: #f4f4f4; border-top: 1px solid #ccd; }
+  #chat .attbar + #chsay { border-top: 0; }
+  .attbar[hidden] { display: none; }
+  .attbar .attimg { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: #e8e8ee; border: 1px solid #ccd; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--dim); text-align: center; }
+  .attbar .attimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .attbar .attx { width: 28px; height: 28px; border-radius: 14px; border: 1px solid var(--dim); background: #fff; color: inherit; font-size: 14px; line-height: 1; padding: 0; }
+  .attbar small { color: var(--dim); font-size: 12px; }
+  .attdrop { outline: 2px dashed var(--bar); outline-offset: 2px; }
   #chsent { min-height: 1.2em; padding: 0 12px calc(6px + env(safe-area-inset-bottom)); background: #f4f4f4; color: var(--dim); font-size: 12px; }
   #ptoast { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 8; max-width: calc(100% - 32px); background: var(--bar); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; display: none; }
   /* 首次載入畫面（0.63.46）：一張角色主視覺，素材載入期間蓋在畫面上，場景第一次畫好就淡出。不擋點擊（pointer-events: none） */
@@ -143,12 +155,15 @@
   cap = setTimeout(done, 20000)
 })()
 </script>
+<div id="agyautobar" hidden style="position:sticky;top:0;z-index:49;pointer-events:none;background:#e65100;color:#fff;padding:4px 10px;font-size:13px"></div>
+<div id="autobar" hidden style="position:sticky;top:0;z-index:50;background:#b71c1c;color:#fff;padding:6px 10px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span id="autotext"></span><button id="autooff" type="button" style="margin-left:auto">全部關閉</button></div>
+<div id="alertbar" hidden style="background:#fff3e0;color:#b71c1c;padding:6px 10px;font-size:13px"></div>
 <header><span id="count">像素辦公室</span><span id="stale">連線中斷，畫面停在 <b id="at"></b></span><span id="login" style="display:none;color:#c33"></span><button id="hrbtn" type="button">☰ 人事室</button></header>
 <main></main>
 <div id="card"><div id="c1"><div class="tbar"><img id="cchibi" class="kvchibi" alt="" hidden><h2 id="cname"></h2><button id="close" class="tclose" aria-label="關閉"></button></div><div id="info"></div>
   <div id="reply"></div>
-  <form id="say"><textarea id="text" placeholder="輸入訊息…" enterkeyhint="send"></textarea><button type="button" id="photo" aria-label="傳照片">照片</button><button id="send">送出</button></form>
-  <input type="file" id="pick" accept="image/*" hidden>
+  <form id="say"><textarea id="text" placeholder="輸入訊息…" enterkeyhint="send"></textarea><button type="button" id="photo" aria-label="加圖片" title="加圖片（也可以貼上或拖進輸入框）">🖼</button><button id="send">送出</button></form>
+  <input type="file" id="pick" accept="image/*" multiple hidden>
   <div id="sent"></div>
   <div id="hr"></div></div>
   <div id="c2" hidden><div class="tbar"><button id="c2back" class="c2back">‹ 返回</button><h2 id="c2title"></h2><button id="close2" class="tclose" aria-label="關閉"></button></div><div id="c2body"></div></div></div>
@@ -159,7 +174,7 @@
   <div class="chbody"><div id="chlog"></div><button type="button" id="chnew" hidden>↓ 新訊息</button></div>
   <div id="chlive" hidden></div>
   <div id="chask" hidden></div>
-  <form id="chsay"><textarea id="chtext" rows="1" placeholder="輸入訊息…" enterkeyhint="send"></textarea><button type="button" id="chphoto" aria-label="傳照片">照片</button><button id="chsend">送出</button></form>
+  <form id="chsay"><textarea id="chtext" rows="1" placeholder="輸入訊息…" enterkeyhint="send"></textarea><button type="button" id="chphoto" aria-label="加圖片" title="加圖片（也可以貼上或拖進輸入框）">🖼</button><button id="chsend">送出</button></form>
   <div id="chsent" role="status" aria-live="polite"></div></div>
 <div id="ptoast"></div>
 <script>
@@ -240,7 +255,7 @@
     try { return await post0(path, body) } finally { if (b) b.classList.remove('po-busy') }
   }
   async function post0(path, body) {
-    if (DEMO && path !== '/move' && path !== '/effort' && path !== '/perm' && path !== '/codex-handoff' && path !== '/tables' && path !== '/table-say' && path !== '/table-reply' && path !== '/table-note' && path !== '/table-meet' && path !== '/table-meet-end' && path !== '/table-boss' && path !== '/table-team' && path !== '/helper' && path !== '/helper-keep' && path !== '/stuck' && path !== '/handover' && path !== '/approve') return { ok: false, error: '示意資料，沒有送出', text: '示意資料，沒有送出' }
+    if (DEMO && path !== '/move' && path !== '/effort' && path !== '/perm' && path !== '/codex-handoff' && path !== '/tables' && path !== '/table-say' && path !== '/table-reply' && path !== '/table-note' && path !== '/table-boss' && path !== '/table-team' && path !== '/helper' && path !== '/helper-keep' && path !== '/stuck' && path !== '/handover' && path !== '/approve') return { ok: false, error: '示意資料，沒有送出', text: '示意資料，沒有送出' }
     try {
       const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(DEMO ? { ...body, demo: demoN } : body) })
       const j = await r.json().catch(() => ({}))
@@ -251,11 +266,48 @@
   const srvNow = () => Date.now() + skew
   // 允許卡倒數（0.63.56）：deadline − 伺服器現在時間；手機每秒重畫時往下數
   const askLeft = info => { if (!info || !info.deadline) return ''; const s = Math.ceil((info.deadline - srvNow()) / 1000); return s > 0 ? `還有 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}，過了交回電腦` : '時間到了，正在交回電腦…' }
+  // ---------- 0.64.1 自動允許與紀錄檔告警（跟電腦面板同一套顯示）----------
+  let autoSeen = -1, agyBusy = false
+  function autoShow(j) {
+    const a = j && j.autoAllow, on = a && (a.all || (a.ids || []).length)
+    const plate = id => { const p = (j.people || []).find(x => x.id === id); return p ? p.plate : String(id).slice(0, 8) }
+    const bar = $('autobar')
+    if (on) { $('autotext').textContent = '⚡ 自動允許中：' + (a.all ? '全部' : a.ids.map(plate).slice(0, 6).join('、')); bar.hidden = false; bar.style.display = 'flex' }
+    else { bar.hidden = true; bar.style.display = 'none' }
+    const ch0 = Array.isArray(j && j.autoChanges) ? j.autoChanges : []
+    const named = ch0.map(c => c.target === '*' ? '全部' : plate(c.target)) // 名牌加 ⚡ 之前先記下名字（toast 用）
+    if (on) for (const p of j.people || []) if (a.all || a.ids.includes(p.id)) p.plate = '⚡' + p.plate
+    // 0.65.0：agy 本身設定為自動執行（全域 permissionPreset）＝另一段橫幅、名牌 ⚡；跟辦公室的自動允許分開，不放關閉鈕（顧問 ③）
+    const agyAuto = (j.people || []).filter(p => p.kind === 'agy' && p.agyAuto && !(on && (a.all || a.ids.includes(p.id))))
+    const ab0 = $('agyautobar')
+    agyBusy = agyAuto.length > 0
+    if (agyAuto.length) { ab0.textContent = '⚡ agy：本身自動：' + agyAuto.map(p => p.plate).slice(0, 6).join('、') + (agyAuto.length > 6 ? ` 等 ${agyAuto.length} 位` : ''); ab0.hidden = false }
+    else ab0.hidden = true
+    for (const p of agyAuto) p.plate = '⚡' + p.plate
+    for (const p of j.people || []) if (p.kind === 'agy' && p.surface === 'app') p.plate = p.plate + '・App' // Gemini App 裡的對話：名牌小標
+    for (const p of j.people || []) if (p.verWarn && p.verWarn.level === 'bad') p.plate = '⚠' + p.plate // 0.65.1：外掛已知有問題（卡片寫原因和解法）
+    const ch = Array.isArray(j && j.autoChanges) ? j.autoChanges : []
+    const src = c => { const b = c.by || {}, base = x => String(x || '').split('/').pop(); return b.via === 'jwt' ? '手機' + (b.email ? ' ' + b.email : '') : b.via === 'panel' ? '面板' : '金鑰 ' + (base(b.exe) || '?') + (b.parent ? '（' + base(b.parent) + '）' : '') }
+    const text = c => named[ch0.indexOf(c)] + '的自動允許被' + (c.on ? '開啟' : '關閉') + '（來源：' + src(c) + '）'
+    if (autoSeen < 0) autoSeen = ch.reduce((m, c) => Math.max(m, c.at), 0)
+    else for (const c of ch) if (c.at > autoSeen) { toast(text(c)); autoSeen = Math.max(autoSeen, c.at) }
+    const al = Array.isArray(j && j.alerts) ? j.alerts : [], ab = $('alertbar')
+    const py = !!(j && j.agyPyGone) // 0.65.1：agy 外掛用的 Python 不見了（hook 全失效，agy 不會出現在名冊上），重跑 install 才會好，沒有「知道了」
+    ab.hidden = !al.length && !py
+    ab.innerHTML = (py ? '<div id="agypy">⚠ agy 外掛用的 Python 不見了（升級或移除過 Python），agy 的狀態不會再更新：請在電腦上重跑一次 python3 …/agy/agy_office.py install</div>' : '') +
+      al.map(x => '<div>⚠ ' + esc(x.text) + ' <button type="button" data-ack="' + esc(x.id) + '">知道了</button></div>').join('')
+  }
+  document.addEventListener('click', async e => {
+    const t = e.target
+    if (t && t.id === 'autooff') { const r = await post('/auto-allow', { all: true, on: false }); toast(r.ok && agyBusy ? '已關閉辦公室的自動允許。agy 的自動執行不受這顆按鈕影響，要改請到 agy 設定。' : r.text || r.error || '沒有回應'); load() }
+    const ack = t && t.dataset && t.dataset.ack
+    if (ack) { const r = await post('/alerts-ack', { id: ack }); toast(r.text || r.error || '沒有回應'); load() }
+  })
   async function load() {
     if (busy || document.hidden) return
     busy = true
     try {
-      const r = await fetch(DEMO ? `/state.json?demo=${demoN}` : '/state.json', { cache: 'no-store' })
+      const r = await fetch(DEMO ? `/state.json?demo=${demoN}${q.get('bigteam') ? '&bigteam=' + encodeURIComponent(q.get('bigteam')) : ''}` : '/state.json', { cache: 'no-store' }) // bigteam：一隊 12 人看分桌（0.65.15）
       if (r.status === 401 && !DEMO) { // 沒登入（0.64.1）：本機瀏覽器跑 open_office.py、手機用 Cloudflare 網址；把伺服器的說明直接顯示
         const t = await r.json().then(j => j.text).catch(() => '')
         $('login').textContent = t || '還沒登入'
@@ -264,6 +316,7 @@
       }
       if (!r.ok) throw new Error(r.status)
       st = await r.json()
+      autoShow(st) // 0.64.1：自動允許橫幅、名牌 ⚡、設定變更 toast、紀錄檔告警（安全顯示：手機只修 bug 期間的例外）
       if (typeof st.now === 'number') skew = st.now - Date.now() // 伺服器時間（0.63.56）：允許卡倒數照伺服器的鐘，手機時鐘不準也一樣
       if (picked) show(find(picked), true)
       warmReplies()
@@ -281,6 +334,8 @@
 
   // ---------- 狀態卡（點名牌開） ----------
   const CMD = { pending: '已送出，等它接收', delivered: '已送達', expired: '10 分鐘沒被接收，已丟棄' }
+  let cardNote = null // 員工卡上自己送出的結果：{ id, gen, text, err, at }；show() 重畫時照它顯示（成功 5 秒、失敗到下一次送出）
+  const NOTE_OK_MS = 5000
   let cardGen = 0 // 員工卡開啟世代：每次開、關都加一（複驗：關卡又重開同一人時，舊回應不能替新卡開確認）
   // 開卡卡頓：最後回覆的 markdown 轉成 HTML 約 18 ms（手機更久）；同一則回覆（人＋時間＋長度）轉過就重用，留最近 40 則
   const replyHtml = new Map()
@@ -306,10 +361,10 @@
   }
   function show(p, refresh) {
     const card = $('card')
-    if (!p) { picked = undefined; hoAsk = null; cardGen++; fromChat = false; unpop(card, () => { if (!picked) card.classList.remove('overchat') }); drawHr(); return } // 複驗 15：關卡片＝確認作廢
+    if (!p) { picked = undefined; hoAsk = null; cardGen++; cardAtt.clear(); fromChat = false; unpop(card, () => { if (!picked) card.classList.remove('overchat') }); drawHr(); return } // 複驗 15：關卡片＝確認作廢
     if (!refresh && picked !== p.id) { $('text').value = ''; closeSub() }
     if (!refresh) { fromChat = false; card.classList.remove('overchat') }
-    if (!refresh) { closeSub(); cardGen++ } // 重新點人：回第一層；開啟世代加一（晚到的回應靠它判斷）
+    if (!refresh) { closeSub(); cardGen++; cardAtt.clear() } // 換人：圖不跟過去（不能送錯人） // 重新點人：回第一層；開啟世代加一（晚到的回應靠它判斷）
     picked = p.id
     const rep = $('reply'), body = rep.querySelector('.md')
     const keep = body && body.dataset.at === String(p.reply?.at) // 同一則回覆：不重畫，捲到哪就停在哪
@@ -319,7 +374,10 @@
       rep.innerHTML = p.reply ? `<div class="head">${esc(head)}</div><div class="md clamp" data-at="${p.reply.at}">${replyMd(p)}</div><div class="more" hidden>▾ 看全部</div>` : '<div class="head">還沒有回覆（做完一輪才有）</div>'
       const m = rep.querySelector('.md'); if (m) requestAnimationFrame(() => { rep.querySelector('.more').hidden = m.scrollHeight <= m.clientHeight + 2 })
     } else rep.querySelector('.head').textContent = head
-    $('sent').textContent = p.cmd ? `上一則指令：「${p.cmd.text.slice(0, 40)}」— ${CMD[p.cmd.state]}（${ago(p.cmd.at)}）` : ''
+    // 自己送出的結果（照片已送出、沒送出的原因）不被每秒重畫蓋掉：成功留 5 秒，失敗留到下一次送出、換人或關卡（顧問「照片已送出」裁示）
+    const note = cardNote && cardNote.id === p.id && cardNote.gen === cardGen && (cardNote.err || Date.now() - cardNote.at < NOTE_OK_MS) ? cardNote : null
+    $('sent').textContent = note ? note.text : p.cmd ? `上一則指令：「${p.cmd.text.slice(0, 40)}」— ${CMD[p.cmd.state]}（${ago(p.cmd.at)}）` : ''
+    $('sent').classList.toggle('err', !!(note && note.err))
     $('cname').innerHTML = `${p.role === 'manager' ? '★ ' : ''}${esc(p.plate)}${p.kind ? ` <i class="badge-codex">${KIND[p.kind] || esc(p.kind)}</i>` : ''}`
     // 狀態列一行（狀態・模型・投入程度・模式・記憶）；待核准、錯誤有才另起一行；標題、工具、團隊、名稱移到「人事」二級
     $('info').innerHTML = statLine(p) + (p.hookBlocked ? `<div class="note">⚠ 這台電腦的安全設定（${esc(p.hookBlocked)}）擋住了外掛的權限掛點：他可能停在允許畫面，手機收不到，請到電腦上按</div>` : '')
@@ -341,15 +399,23 @@
   })
   $('say').addEventListener('submit', async ev => {
     ev.preventDefault()
-    const box = $('text'), btn = $('send')
-    if (!picked || !box.value.trim()) return
-    const ctx = cardCtx()
+    const box = $('text'), btn = $('send'), a = cardAtt
+    if (!picked) return
+    const att = attReady(a)
+    if (att === false) return
+    if (!att && !box.value.trim()) return
+    const ctx = { ...cardCtx(), att }
     if (!sendLock('card')) return
     btn.disabled = true
     let j
-    try { j = await post('/command', { id: ctx.id, text: ctx.text }) } finally { btn.disabled = false; sendUnlock('card') }
-    const msg = j.ok ? j.text || '已送出，等它接收' : j.unsure ? `不確定有沒有收到：${j.error}` : `沒送出：${j.error || j.text || '失敗'}`
-    if (cardStill(ctx)) { if (j.ok) clearIfSame(box, ctx); $('sent').textContent = msg } else toast(msg)
+    try { j = await sendWith(ctx) } finally { btn.disabled = false; sendUnlock('card') }
+    const msg = sentMsg(j, !!ctx.att)
+    // 送到了：輸入框和圖都沒被改過才清；失敗：圖和文字都留著，可以重送（顧問裁示 7）
+    if (cardStill(ctx)) {
+      if (j.ok) { clearIfSame(box, ctx); a.clearIf(ctx.att) }
+      cardNote = { id: ctx.id, gen: ctx.gen, text: msg, err: !j.ok, at: Date.now() }
+      $('sent').textContent = msg; $('sent').classList.toggle('err', !j.ok)
+    } else toast(msg)
   })
 
   // ---------- 送出鎖與草稿快照（審查 photo ①②）：員工卡、完整對話、整桌傳話各一把，文字與照片共用；處理中不能開第二輪 ----------
@@ -366,30 +432,13 @@
   const chatCtx = () => ({ chat, id: chat && chat.id, raw: ctext.value, text: ctext.value, v: verOf(ctext) })
   const chatStill = ctx => chat === ctx.chat
 
-  // ---------- 照片：縮到長邊 1600、轉 JPEG（順便解掉 HEIC 等格式），連同附的話一起送；卡片、完整對話、整桌傳話（scene.js）共用 ----------
-  // 瀏覽器解不了的 HEIC（例如電腦上的 Chrome）：原檔照送，伺服器用 sips 轉 JPEG（2026-11-25）
-  let photoFor = null
+  // ---------- 圖文一起送（0.65.1，顧問裁示 team-v2/手機-圖文一起送-裁示-2026-11-27.md） ----------
+  // 輸入框可以貼上、拖進，或點 🖼 選一張圖：先在手機上縮到長邊 1600、轉 JPEG（貼上的截圖多半是 PNG，伺服器只收 JPEG、HEIC），
+  // 輸入框上方顯示縮圖、✕ 拿掉；一次一張（第二張取代第一張）。送出時有圖走 /upload 帶文字（整桌是 /table-say 帶 data），沒圖照舊。
+  // 卡片、完整對話、整桌傳話（scene.js）用同一個元件。瀏覽器解不了的 HEIC（例如電腦上的 Chrome）：原檔照送，伺服器用 sips 轉 JPEG（2026-11-25）
   const pick = $('pick')
   const PHOTO_MAX = 8 * 1024 * 1024
-  /**
-   * 選一張照片送出。o＝{ key: 送出鎖, ctx: 點下去當下的快照, still(ctx): 對象還是同一個嗎, send(data, ctx): Promise<要顯示的話>, say(t): 顯示在原處 }
-   * 選好之後才拿鎖（取消選檔不會卡住）；準備期間對象換了就取消，不送
-   */
-  function choosePhoto(o) {
-    if (sending.has(o.key)) { toast('上一則還在送，等一下'); return }
-    photoFor = o; pick.click()
-  }
-  function askPhoto(say, ctxOf, still, key) {
-    if (DEMO) { say('示意資料，沒有送出'); return }
-    const ctx = ctxOf()
-    if (!ctx.id) return
-    choosePhoto({ key, ctx, still, say, send: async (data, c) => {
-      const r = await fetch('/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, data }) })
-      const j = await r.json().catch(() => ({}))
-      if (r.ok && j.ok) { if (still(c)) clearIfSame(c.box, c); return j.text || '照片已送出，等它接收' }
-      return j.unsure ? `不確定有沒有收到：${j.error}` : `照片沒送出：${j.error ?? r.status}`
-    } })
-  }
+  let pickFor = null
   const fileB64 = f => new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.onerror = no; rd.readAsDataURL(f) })
   /** 檔頭是不是 HEIC／HEIF：規則跟伺服器 remote/server.ts isHeic 一樣（ftyp 盒子內、最多前 256 位元組，主品牌或相容品牌，跳過版本號；複驗次要） */
   async function looksHeic(f) {
@@ -399,38 +448,95 @@
     for (let i = 8; i + 4 <= size; i += 4) if (i !== 12 && /^(heic|heix|heim|heis|hevc|hevx|mif1|msf1)$/.test(String.fromCharCode(...b.slice(i, i + 4)))) return true
     return false
   }
+  /** 一張圖 → base64：解得開的一律縮到長邊 1600、轉 JPEG（PNG、WebP、GIF 都是）；解不開的 HEIC 原檔照送 */
   async function photoData(f) {
     let bmp
     try { bmp = await createImageBitmap(f) } catch {
-      if (!/hei[cf]/i.test(f.type) && !/\.hei[cf]$/i.test(f.name) && !(await looksHeic(f))) throw new Error('讀不到照片（只收 JPEG、HEIC 等照片）')
+      if (!/hei[cf]/i.test(f.type) && !/\.hei[cf]$/i.test(f.name || '') && !(await looksHeic(f))) throw new Error('讀不到這張圖（只收照片、截圖這類圖片）')
       if (f.size > PHOTO_MAX) throw new Error('照片太大（最多 8 MB）')
-      return fileB64(f) // 這個瀏覽器解不了 HEIC：交給電腦轉
+      return { data: await fileB64(f), heic: true } // 這個瀏覽器解不了 HEIC：交給電腦轉
     }
     const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
     const c = document.createElement('canvas')
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
-    return c.toDataURL('image/jpeg', 0.85).split(',')[1]
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k))
+    const g = c.getContext('2d')
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height) // 透明的 PNG 轉 JPEG：底色白（不然透明處變黑）
+    g.drawImage(bmp, 0, 0, c.width, c.height)
+    return { data: c.toDataURL('image/jpeg', 0.85).split(',')[1], heic: false }
   }
-  const cardSay = t => { $('sent').textContent = t }
-  $('photo').addEventListener('click', () => { if (picked) askPhoto(cardSay, () => ({ ...cardCtx(), box: $('text') }), cardStill, 'card') })
-  pick.addEventListener('change', async () => {
-    const f = pick.files && pick.files[0], o = photoFor
-    pick.value = ''; photoFor = null
-    if (!f || !o) return
-    if (!sendLock(o.key)) return
-    const say = t => { if (o.still(o.ctx)) o.say(t); else toast(t) }
-    try {
-      say('照片準備中…')
-      let data
-      try { data = await photoData(f) } catch (e) { say(`照片沒送出：${e && e.message || '讀不到照片'}`); return }
-      if (!o.still(o.ctx)) { toast('照片沒送出：準備照片時換了對象，請重新選'); return } // 審查 photo ①：不拿新對象的草稿、不送到舊對象
-      say('照片上傳中…')
-      let msg
-      try { msg = await o.send(data, o.ctx) } catch { msg = '照片沒送出：連不到電腦' }
-      say(msg)
-    } finally { sendUnlock(o.key) }
+  const isImg = f => f && (/^image\//.test(f.type) || /\.(hei[cf]|jpe?g|png|gif|webp)$/i.test(f.name || ''))
+  const imagesOf = list => [...(list || [])].filter(isImg)
+  const ATT_MAX = 4 // 一次最多 4 張（顧問裁示「更新」段）
+  const b64Bytes = d => Math.floor(d.length * 3 / 4)
+  /**
+   * 把一個輸入框變成可以加圖：box＝textarea，btn＝🖼 鈕，before＝縮圖列放在它前面（表單或那一行）
+   * 回 { busy, has, snap(), clearIf(snap), clear() }；snap 是送出當下那幾張（送到了只清那幾張），太大時回 { tooBig }
+   */
+  function attachTo(box, btn, before) {
+    const bar = document.createElement('div'); bar.className = 'attbar'; bar.hidden = true
+    before.parentNode.insertBefore(bar, before)
+    const a = { items: [], seq: 0 }
+    Object.defineProperty(a, 'busy', { get: () => a.items.some(x => x.busy) })
+    Object.defineProperty(a, 'has', { get: () => a.items.length > 0 })
+    const draw = () => {
+      bar.hidden = !a.items.length
+      if (bar.hidden) { bar.innerHTML = ''; return }
+      bar.innerHTML = a.items.map(x => `<span class="attimg" data-att="${x.id}">${x.busy ? '準備中…' : x.heic ? 'HEIC<br>照片' : `<img alt="要送的圖" src="data:image/jpeg;base64,${x.data}">`}<button type="button" class="attx" aria-label="拿掉這張圖">✕</button></span>`).join('') +
+        `<small>${a.busy ? '' : a.items.length > 1 ? `${a.items.length} 張會跟文字一起送出（最多 ${ATT_MAX} 張）` : `會跟文字一起送出（最多 ${ATT_MAX} 張）`}</small>`
+      bar.querySelectorAll('.attx').forEach(b => b.addEventListener('click', () => { const id = +b.parentNode.dataset.att; a.items = a.items.filter(x => x.id !== id); draw(); box.focus() }))
+    }
+    a.clear = () => { a.items = []; draw() }
+    a.snap = () => {
+      if (!a.items.length) return null
+      const data = a.items.map(x => x.data)
+      if (data.reduce((n, d) => n + b64Bytes(d), 0) > PHOTO_MAX) return { tooBig: true }
+      return { ids: a.items.map(x => x.id), data }
+    }
+    a.clearIf = s => { if (!s || !s.ids) return; a.items = a.items.filter(x => !s.ids.includes(x.id)); draw() } // 只清送出去的那幾張
+    a.add = async files => {
+      for (const f of files) {
+        if (a.items.length >= ATT_MAX) { toast(`最多 ${ATT_MAX} 張`); break }
+        const x = { id: ++a.seq, busy: true, data: null, heic: false }
+        a.items.push(x); draw()
+        photoData(f).then(r => { x.busy = false; x.data = r.data; x.heic = r.heic; draw() },
+          e => { a.items = a.items.filter(y => y !== x); draw(); toast(`加不了這張圖：${e && e.message || '讀不到'}`) })
+      }
+    }
+    box.addEventListener('paste', e => {
+      const items = e.clipboardData && e.clipboardData.items
+      const fs = imagesOf([...(items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()))
+      if (!fs.length) return // 只有文字：照常貼上
+      e.preventDefault(); a.add(fs)
+    })
+    const zone = before
+    const has = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')
+    for (const el of new Set([box, zone])) {
+      el.addEventListener('dragover', e => { if (!has(e)) return; e.preventDefault(); zone.classList.add('attdrop') })
+      el.addEventListener('dragleave', () => zone.classList.remove('attdrop'))
+      el.addEventListener('drop', e => { zone.classList.remove('attdrop'); const fs = has(e) ? imagesOf(e.dataTransfer.files) : []; if (!fs.length) return; e.preventDefault(); e.stopPropagation(); a.add(fs) })
+    }
+    if (btn) btn.addEventListener('click', () => { if (a.items.length >= ATT_MAX) { toast(`最多 ${ATT_MAX} 張`); return } pickFor = a; pick.click() })
+    return a
+  }
+  /** 送出前的檢查：圖還在準備、太大 → 提示、不送（不默默丟掉）；回 snap 或 false */
+  function attReady(a) {
+    if (a.busy) { toast('圖片還在準備，等一下'); return false }
+    const s = a.snap()
+    if (s && s.tooBig) { toast('圖太多或太大，請減少（全部加起來最多 8 MB）'); return false }
+    return s
+  }
+  /** 一張照舊送字串（8767 重開前的舊伺服器也收），多張送陣列 */
+  const photoField = s => s.data.length === 1 ? s.data[0] : s.data
+  pick.addEventListener('change', () => {
+    const fs = imagesOf(pick.files), a = pickFor
+    pick.value = ''; pickFor = null
+    if (a && fs.length) a.add(fs)
   })
+  /** 送出：有圖走 /upload（帶文字），沒圖走 /command；示意模式 post 自己回「示意資料，沒有送出」 */
+  const sendWith = ctx => ctx.att ? post('/upload', { id: ctx.id, text: ctx.text, data: photoField(ctx.att) }) : post('/command', { id: ctx.id, text: ctx.text })
+  const sentMsg = (j, img) => j.ok ? j.text || (img ? '照片已送出，等它接收' : '已送出，等它接收') : j.unsure ? `不確定有沒有收到：${j.error}` : `${img ? '照片' : ''}沒送出：${j.error || j.text || '連不到電腦'}`
+  const cardAtt = attachTo($('text'), $('photo'), $('say'))
+  const chatAtt = attachTo($('chtext'), $('chphoto'), $('chsay'))
 
   // ---------- 底部選單（人事室的各項、協作桌） ----------
   const menu = $('menu')
@@ -547,6 +653,8 @@
 
   // 🧑‍💼 招聘新員工
   const MODEL_NOTE = { fable: '最聰明、最貴', opus: '聰明，大部分工作', sonnet: '快又省，日常雜事', haiku: '最快最省，簡單的事' }
+  // 設定三欄的模型格右半（使用者 11/27：「右邊分別是國小生，高中生，大學生，博士後帶⚠️」）
+  const MODEL_TIER = { haiku: '國小生', sonnet: '高中生', opus: '大學生', fable: '博士後' }
   function openHire() {
     if (DEMO) { toast('示意資料：招聘會開「招聘新員工」'); return }
     if (!st) return
@@ -573,7 +681,7 @@
   const PERMWHY = p => p.kind === 'codex' ? 'App 裡開的 Codex 要到 App 裡操作' : 'App 開的 Claude 要在 App 裡切模式'
   const APPONLY = 'App 裡開的 Codex 要到 App 裡操作'
   // 只能傳話的人（App 或終端機視窗開的 Codex、agy）：二級只寫一行「<哪裡>開的，只能傳話」，人事頁「…只能傳話、調部門」（使用者 11-25 定的字樣；顧問 11-25 補：照實際來源寫）
-  const whereOf = p => p.kind === 'agy' ? 'agy 開的' : p.src === 'terminal' ? '終端機視窗開的' : p.src === 'app' || (!p.src && !p.ctl) ? 'App 裡開的' : '這位'
+  const whereOf = p => p.kind === 'agy' ? (p.surface === 'app' ? 'Gemini App 裡開的' : 'agy 開的') : p.src === 'terminal' ? '終端機視窗開的' : p.src === 'app' || (!p.src && !p.ctl) ? 'App 裡開的' : '這位'
   const RELOAD = '這位的對話還沒載入新版像素辦公室外掛：在那個對話裡打 /reload-plugins（或重開對話），就能從這裡換智力、模式、打斷、整理記憶'
   const OPS = ['model', 'effort', 'perm', 'key', 'fire']
   /**
@@ -588,12 +696,19 @@
     if (!p.kind && p.ctl && p.permCtl === false) c.perm = PERMWHY(p)
     return c
   }
+  /** 叫醒 agy：狀態卡一行「上次叫醒：16:20，成功／沒叫（原因）」；伺服器只給時間、成功與否、原因（不放內容） */
+  function wakeLine(p) {
+    const w = p.wake
+    if (!w || typeof w.at !== 'number') return ''
+    const d = new Date(w.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    return `上次叫醒：${hm}，${w.ok ? '成功' : `沒叫（${String(w.why || '原因不明').slice(0, 60)}）`}`
+  }
   /** 只能傳話（Codex、agy 每項都不能操作）：第一層不列灰掉的打斷，二級只寫一行，不列灰掉的按鈕 */
   const talkOnly = (p, cap) => (p.kind === 'codex' || p.kind === 'agy') && OPS.every(op => cap[op])
   /** 來源：後端給 p.src 就照它；沒給照舊 */
   function srcText(p) {
-    const cx = p.kind === 'codex'
-    if (p.src) return ({ tmux: cx ? 'Codex・在電腦背景跑' : '在電腦背景跑', app: cx ? '開在 ChatGPT／Codex App 裡' : '從 Claude app 開的', terminal: '在電腦的終端機視窗裡', other: '在電腦視窗裡', unknown: '還判斷不出開在哪' })[p.src] || p.src
+    const cx = p.kind === 'codex', ag = p.kind === 'agy'
+    if (p.src) return ({ tmux: cx ? 'Codex・在電腦背景跑' : ag ? 'agy・在電腦背景跑' : '在電腦背景跑', app: cx ? '開在 ChatGPT／Codex App 裡' : ag ? '開在 Gemini App 裡' : '從 Claude app 開的', terminal: '在電腦的終端機視窗裡', other: '在電腦視窗裡', unknown: '還判斷不出開在哪' })[p.src] || p.src
     return { app: '從 Claude app 開的', tmux: '在電腦背景跑', other: '在電腦視窗裡', unknown: '', codex: p.ctl ? 'Codex・在電腦背景跑' : '開在 ChatGPT／Codex App 裡', agy: 'agy' }[p.host] || ''
   }
   /**
@@ -614,14 +729,16 @@
   const ck = on => on ? ' on' : ''
   const dk = w => w ? ` aria-disabled="true" data-why="${esc(w)}"` : ''
 
-  // 二級：sub＝{ kind: 'cfg'|'hr'|'talk', id }；arm＝按兩次的動作（clear／fire）或手動確認（manual）；subSeq 換頁就加一（晚到的回應靠它判斷）
+  // 二級：設定一頁（重畫清單第 4 項，使用者 11-27「不要二級選單」、顧問裁示）：智力與模式、對話、人事、危險四段排在同一頁
+  // sub＝{ kind: 'all', id }；舊的 kind（home／cfg／hr／talk，例如還沒重整的頁面）一律當成整頁設定（顧問條件 1）
+  // arm＝按兩次的動作（clear／fire）或手動確認（manual）；subSeq 換頁就加一（晚到的回應靠它判斷）
   let sub = null, arm = '', subSeq = 0, subKey = '', c1Top = 0
-  const SUBT = { cfg: '🧠 智力與模式', hr: '👔 人事', talk: '🛠 對話' }
-  const SUBH = { home: '⚙ 設定', ...SUBT } // 完整對話右上 ⚙ 進來的那一頁（11-26 定案 A）
+  const SET_SECS = ['智力與模式', '對話', '人事', '危險']
   function openSub(kind) {
     const card = $('card')
     if (!sub) c1Top = card.scrollTop
-    sub = { kind, id: picked }; arm = ''; subSeq++; subKey = ''
+    void kind
+    sub = { kind: 'all', id: picked }; arm = ''; subSeq++; subKey = ''
     $('c1').hidden = true; $('c2').hidden = false; card.scrollTop = 0
     if (!RM.matches) { const c2 = $('c2'); c2.classList.remove('c2in'); void c2.offsetWidth; c2.classList.add('c2in') }
     drawSub()
@@ -632,14 +749,14 @@
     $('c2').hidden = true; $('c1').hidden = false
     if (keepCard) { $('card').scrollTop = c1Top; if (!RM.matches) { const c1 = $('c1'); c1.classList.remove('c1back'); void c1.offsetWidth; c1.classList.add('c1back') } }
   }
-  // 從完整對話的 ⚙ 開的（fromChat）：三頁返回到「設定」，設定再返回＝關卡片、回完整對話
+  // 從完整對話的 ⚙ 開的（fromChat）：直接開整頁設定，返回＝關卡片、回完整對話（設定首頁拿掉了，顧問裁示 3）
   let fromChat = false
   function openSettings(p) {
     if (!p) return
     show(p); fromChat = true; $('card').classList.add('overchat')
-    openSub('home')
+    openSub('all')
   }
-  $('c2back').addEventListener('click', () => { if (fromChat && sub) { if (sub.kind === 'home') show(); else openSub('home') } else closeSub(true) })
+  $('c2back').addEventListener('click', () => { if (fromChat && sub) show(); else closeSub(true) })
   $('close2').addEventListener('click', () => show())
 
   // /model、/perm、/effort 要等伺服器確認（1～4 秒）：按的那列顯示「確認中…」、整頁按鈕停用；同時只送一個；回應時頁面換了就只更新資料
@@ -651,9 +768,11 @@
     if (cfgPending) { toast('上一個還在確認，等一下再按'); return }
     const box = $('c2body'), n0 = subSeq, tip = document.createElement('small'), btns = [...box.querySelectorAll('button, select')]
     cfgPending = p.id; btns.forEach(b => { b.disabled = true })
-    if (el) { tip.className = 'busy'; tip.textContent = '確認中…'; (el.querySelector('span') || el).appendChild(tip) }
+    // 三欄格子很窄（投入 71px）：字接在格子裡會擠成兩行、模型格會超出分隔線 → 按的格子變色，「確認中…」放在三欄下面一行（測試員 11/27 探針）
+    const grid = el && el.closest('.cfg3')
+    if (el) { tip.className = 'busy'; tip.textContent = '確認中…'; if (grid) { el.classList.add('pending'); tip.classList.add('c3busy'); grid.after(tip) } else (el.querySelector('span') || el).appendChild(tip) }
     let j
-    try { j = await post(path, { id: p.id, ...body }) } finally { cfgPending = ''; btns.forEach(b => { b.disabled = false }); tip.remove() }
+    try { j = await post(path, { id: p.id, ...body }) } finally { cfgPending = ''; btns.forEach(b => { b.disabled = false }); tip.remove(); if (el) el.classList.remove('pending') }
     toast(`${p.plate}：${j.text || j.error || '沒有回應'}`)
     if (subSeq !== n0 || !sub || sub.id !== p.id) { load(); return }
     arm = ''; subKey = ''; await load() // 留在這頁，打勾跟著新值移
@@ -693,15 +812,21 @@
     drawSub()
     const cap = capOf(p), app = talkOnly(p, cap), ho = handoffOf(p)
     if (hoAsk && (hoAsk.id !== p.id || !ho || ho.to !== hoAsk.to || ho.why)) hoAsk = null // 換人、方向變了、不能交了：確認作廢
-    const key = [p.id, p.kind, JSON.stringify(cap), app, JSON.stringify(ho), JSON.stringify(hoAsk)].join('|')
+    // agy（0.65.0）：本身自動、外掛舊版的說明（App 的「不能打斷、傳話下一輪收到」在 why.all，二級照舊顯示）
+    const agyNote = p.kind !== 'agy' ? '' : [p.surface === 'app' ? '在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到' : '', p.agyAuto ? '這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按' : '', p.agyOld ? 'agy 外掛是舊版：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', p.agyPyGone ? 'agy 外掛用的 Python 不見了（升級或移除過 Python），它的狀態不會再更新：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', wakeLine(p)].filter(Boolean).map(t => `<div class="note">${esc(t)}</div>`).join('')
+    // 0.65.6：電腦（本機金鑰）招的、招聘時和現在都是自動模式（伺服器算好 autoByPC；agy 一律沒有）。名牌不加記號，只在這裡寫一行
+    const pcNote = p.autoByPC === true && p.kind !== 'agy' ? '<div class="note pcauto">電腦招的・自動模式</div>' : ''
+    // 0.65.1：外掛太舊：比伺服器舊＝灰字「舊版」；已知有問題＝紅字寫原因和解法
+    const verNote = !p.verWarn ? '' : `<div class="note${p.verWarn.level === 'bad' ? ' bad' : ''}">${esc(p.verWarn.level === 'bad' ? '⚠ ' + p.verWarn.text : '舊版：' + p.verWarn.text)}</div>`
+    const key = [p.id, p.kind, JSON.stringify(cap), app, JSON.stringify(ho), JSON.stringify(hoAsk), agyNote, verNote, pcNote].join('|')
     if (key === hrKey || (hoBusy && hoBusy === p.id)) return
     hrKey = key
     // App 開的 Codex：第一層只留完整對話（不能打斷，不列灰掉的鈕）；其他人不能打斷時灰掉、點了說原因
-    hr.innerHTML = `<div class="g2${app ? ' one' : ''}">${app ? '' : `<button class="chip"${cap.key ? dk(cap.key) : ' data-k="esc"'}>⏸ 打斷</button>`}<button class="chip prim" data-p="chat">💬 完整對話</button></div>` +
+    hr.innerHTML = verNote + agyNote + pcNote + `<div class="g2${app ? ' one' : ''}">${app ? '' : `<button class="chip"${cap.key ? dk(cap.key) : ' data-k="esc"'}>⏸ 打斷</button>`}<button class="chip prim" data-p="chat">💬 完整對話</button></div>` +
       (!ho ? '' : hoAsk
         ? `<div class="hoask"><b>他還在做事，要打斷嗎？</b><span>${ho.to === 'app' ? '交給 App 要等他收尾，最多約半分鐘' : ''}</span></div><div class="g2"><button class="chip red" data-ho-yes>打斷並${ho.to === 'app' ? '交給 App' : '接回後台'}</button><button class="chip" data-ho-no>算了</button></div>`
         : `<div class="g2 one"><button class="chip ho"${ho.why ? dk(ho.why) : ` data-ho="${ho.to}"`}>${ho.label}</button></div>`) +
-      Object.entries(SUBT).map(([k, t]) => `<button class="hsel" data-sub="${k}"><span class="v">${t}</span></button>`).join('')
+      `<button class="hsel" data-sub="all"><span class="v">⚙ 設定</span></button>`
     hr.querySelectorAll('[data-ho]').forEach(b => b.addEventListener('click', () => hoPost(p, b.dataset.ho, false, b)))
     const askTo = hoAsk && hoAsk.to
     hr.querySelectorAll('[data-ho-yes]').forEach(b => b.addEventListener('click', () => hoPost(p, askTo, true, b)))
@@ -722,60 +847,67 @@
     const key = [sub.kind, arm, p.model, p.effort, p.perm, p.switching, p.effortSwitching, p.permSwitching, p.role, p.team, p.title, p.tool, p.agent, p.src, p.host, JSON.stringify(cap), JSON.stringify(handoffOf(p)), people().filter(x => x.role === 'manager').map(x => x.agent + x.id).join(',')].join('|')
     if (key === subKey) return
     subKey = key
-    $('c2title').textContent = SUBH[sub.kind].replace(/^\S+\s/, '')
+    $('c2title').textContent = '設定'
     const body = $('c2body'), line = t => `<div class="note">${esc(t)}</div>`
-    if (sub.kind === 'home') {
-      body.innerHTML = Object.entries(SUBT).map(([k, t]) => `<button class="hsel" data-sub="${k}"><span class="v">${t}</span></button>`).join('')
-      body.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => openSub(b.dataset.sub)))
-      return
-    }
+    const sec = (n, inner) => `<h3 class="sec line setsec" data-sec="${n}">${SET_SECS[n]}</h3>${inner}`
+    const row = (k, v) => v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : ''
+    // 主管照 ListAgents 名稱認（team 存的是名字）：同名的幾位合成一項並寫明，選哪個結果都一樣（公開版 0.63.62）
+    const bosses = new Map()
+    for (const x of people()) if (x.role === 'manager' && x.agent && x.id !== p.id && x.agent !== p.team) bosses.set(x.agent, [...(bosses.get(x.agent) || []), x.plate])
+    const team = `<select class="v2team" data-team><option value="">調部門　選擇部門</option>${[...bosses].map(([a, plates]) => `<option value="${esc(a)}">到 ${plates.length > 1 ? `${esc(a)}（${plates.map(esc).join('、')} 同名）` : esc(plates[0])} 底下</option>`).join('')}${p.team ? '<option value="-">不掛主管</option>' : ''}</select>`
     let h = ''
-    if (sub.kind === 'cfg') {
-      if (app) h = line(whereOf(p) + '，只能傳話')
-      else {
-        const c = cfgNow(p), nm = (l, v) => (l.find(e => e.v === v) || {}).name || v
-        const sw = [p.switching && `模型切換中 → ${p.switching}`, p.effortSwitching && `投入程度切換中 → ${nm(c.o.efforts, p.effortSwitching)}`, p.permSwitching && `模式切換中 → ${nm(c.o.perms, p.permSwitching)}`].filter(Boolean)
-        if (arm === 'manual') {
-          // 切到「手動」前先提醒：Claude 每個動作都停；Codex 照它自己的說明；在哪按允許照後端回報的來源
-          const bg = p.src ? p.src === 'tmux' : p.host === 'tmux' || (cx && p.ctl)
-          const dm = c.o.perms.find(m => m.v === 'default') || {}
-          h = `<div class="mcard warn"><i class="ico warn"></i><div><b>切到「${esc(dm.name || '手動')}」？</b><span>${cx ? esc(dm.desc || '動作會停下來等你按允許') + '。' : '他每個動作都會停下來等你按允許。'}${bg ? '開在電腦背景，可以在手機替他按允許。' : '開在 App 或其他視窗，要到那個視窗按允許。'}</span></div></div>` +
-            `<button class="mbtn go" id="pmyes">確定切換</button><button class="mbtn" id="pmno">算了</button>`
-        } else {
-          h = (sw.length ? sw.map(line).join('') : '') + (claude && cap.model === RELOAD ? line(RELOAD) : '') +
-            `<h3 class="sec">模型</h3>` + c.o.models.map(m => `<button class="mrow mck${ck(c.model && c.model.v === m.v)}"${cap.model ? dk(cap.model) : ` data-mv="${esc(m.v)}"`}><span><b>${esc(m.name)}</b>${claude && MODEL_NOTE[m.v] ? `<small>${MODEL_NOTE[m.v]}</small>` : ''}</span></button>`).join('') +
-            (c.o.efforts.length ? `<h3 class="sec line">投入程度</h3>` + c.o.efforts.map(e => `<button class="mrow mck${ck(c.effort && c.effort.v === e.v)}"${cap.effort ? dk(cap.effort) : ` data-ev="${esc(e.v)}"`}><span><b>${esc(e.name)}</b>${e.desc || EFFDESC[e.v] ? `<small>${esc(e.desc || EFFDESC[e.v])}</small>` : ''}</span></button>`).join('') : '') +
-            (c.o.perms.length ? `<h3 class="sec line">模式${p.perm && !c.perm ? '<small>（目前的設定不在選單裡）</small>' : ''}</h3>` + c.o.perms.map(m => `<button class="mrow mck${ck(c.perm && c.perm.v === m.v)}"${cap.perm ? dk(cap.perm) : ` data-pv="${esc(m.v)}"`}><span><b>${esc(m.name)}</b>${m.desc ? `<small>${esc(m.desc)}</small>` : ''}</span></button>`).join('') : '')
-        }
-      }
-    } else if (sub.kind === 'hr') {
-      const row = (k, v) => v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : ''
-      // 主管照 ListAgents 名稱認（team 存的是名字）：同名的幾位合成一項並寫明，選哪個結果都一樣（0.63.62）
-      const bosses = new Map()
-      for (const x of people()) if (x.role === 'manager' && x.agent && x.id !== p.id && x.agent !== p.team) bosses.set(x.agent, [...(bosses.get(x.agent) || []), x.plate])
-      const team = `<select class="v2team" data-team><option value="">調部門　選擇部門</option>${[...bosses].map(([a, plates]) => `<option value="${esc(a)}">到 ${plates.length > 1 ? `${esc(a)}（${plates.map(esc).join('、')} 同名）` : esc(plates[0])} 底下</option>`).join('')}${p.team ? '<option value="-">不掛主管</option>' : ''}</select>`
+    const summon = claude ? '<button class="mrow" data-p="summon"><span><b>叫他的團隊成員</b><small>從他專案的角色卡開人，掛在他底下</small></span></button>' : '' // 公開版 0.64.0（設計 windows-hire 4.）
+    if (app) {
+      // 只能傳話的人（App 開的 Codex 等）：整頁只留一行說明、調部門、接回後台（照舊人事頁 app 的情況）
       // 「接回後台」只給 App 開的 Codex（第一層也有）；終端機視窗的 Codex、agy 都不放（顧問 11-25）
-      const ho = app && p.kind === 'codex' && p.src === 'app' && handoffOf(p), back = ho && ho.to === 'tmux' ? `<button class="mbtn${ho.why ? '' : ' go'}"${ho.why ? dk(ho.why) : ' data-ho2="tmux"'}>${ho.label}</button>${ho.why ? line(ho.why) : ''}` : ''
-      const summon = claude ? '<button class="mrow" data-p="summon"><span><b>叫他的團隊成員</b><small>從他專案的角色卡開人，掛在他底下</small></span></button>' : '' // 設計 windows-hire 4.
-      if (app) h = line(whereOf(p) + '，只能傳話、調部門') + team + summon + back // 來源、標題等收掉（顧問 11-25）；調部門只動辦公室座位，照樣能用
-      else h = `<div class="mcard kvs">${row('來源', esc(srcText(p) || '還不知道'))}${row('標題', p.title && esc(p.title))}${row('工具', p.tool && esc(p.tool))}${row('團隊', p.team && esc(p.team))}${row('名稱', p.agent && esc(p.agent))}</div>`
-      if (!app) h += (claude ? '<button class="mrow" data-p="profile"><span><b>員工檔案</b></span></button>' : '') +
+      const ho = p.kind === 'codex' && p.src === 'app' && handoffOf(p), back = ho && ho.to === 'tmux' ? `<button class="mbtn${ho.why ? '' : ' go'}"${ho.why ? dk(ho.why) : ' data-ho2="tmux"'}>${ho.label}</button>${ho.why ? line(ho.why) : ''}` : ''
+      h = line(whereOf(p) + '，只能傳話、調部門') + team + summon + back
+    } else {
+      // 1. 智力與模式（使用者 11/27 手繪）：三欄並排——左寬欄模型（Fable 那格 ⚠ 提醒最貴）、中欄投入程度（最高在上、低在下）、右欄模式（自動在上、手動在下）。
+      //    一格一個選項；選中的打勾，不能用的灰掉（點了說原因）；說明放 title（長按／滑過看）。切到「手動」的警告卡展開在三欄下面
+      const c = cfgNow(p), nm = (l, v) => (l.find(e => e.v === v) || {}).name || v
+      const sw = [p.switching && `模型切換中 → ${p.switching}`, p.effortSwitching && `投入程度切換中 → ${nm(c.o.efforts, p.effortSwitching)}`, p.permSwitching && `模式切換中 → ${nm(c.o.perms, p.permSwitching)}`].filter(Boolean)
+      const effs = [...c.o.efforts].reverse() // 伺服器給的是低→高；畫面要最高在上
+      const permOrder = v => (v === 'auto' ? 0 : v === 'default' ? 9 : 1) // 自動最上、手動最下，其餘照原順序夾在中間
+      const perms = c.o.perms.map((m, i) => ({ m, i })).sort((a, b) => permOrder(a.m.v) - permOrder(b.m.v) || a.i - b.i).map(x => x.m)
+      const cell = (on, why, attr, label, tip, tier, warn) => `<button class="c3cell mck${ck(on)}${tier ? ' tiered' : ''}"${why ? dk(why) : ` ${attr}`}${tip ? ` title="${esc(tip)}"` : ''}><b>${esc(label)}</b>${tier ? `<span class="c3tier">${esc(tier)}</span>` : ''}${warn ? '<i class="c3warn" aria-label="最貴">⚠</i>' : ''}</button>` // ⚠、✓ 固定在格子右上、右下角，不擠文字（使用者 11/27）
+      const col = (cls, title, cells) => `<div class="c3col ${cls}"><h4 class="sub">${title}</h4>${cells}</div>`
+      const grid = `<div class="cfg3">` +
+        col('wide', '模型', c.o.models.map(m => cell(c.model && c.model.v === m.v, cap.model, `data-mv="${esc(m.v)}"`, m.name, claude ? MODEL_NOTE[m.v] : '', claude ? MODEL_TIER[m.v] : '', claude && m.v === 'fable')).join('')) +
+        (effs.length ? col('', '投入', effs.map(e => cell(c.effort && c.effort.v === e.v, cap.effort, `data-ev="${esc(e.v)}"`, e.name, e.desc || EFFDESC[e.v], '', false)).join('')) : '') +
+        (perms.length ? col('', `模式${p.perm && !c.perm ? '<small>（目前的不在選單裡）</small>' : ''}`, perms.map(m => cell(c.perm && c.perm.v === m.v, cap.perm, `data-pv="${esc(m.v)}"`, m.name, m.desc, '', false)).join('')) : '') +
+        `</div>`
+      let manual = ''
+      if (arm === 'manual') {
+        // 切到「手動」前先提醒：Claude 每個動作都停；Codex 照它自己的說明；在哪按允許照後端回報的來源
+        const bg = p.src ? p.src === 'tmux' : p.host === 'tmux' || (cx && p.ctl)
+        const dm = c.o.perms.find(m => m.v === 'default') || {}
+        manual = `<div class="armrow"><div class="mcard warn"><i class="ico warn"></i><div><b>切到「${esc(dm.name || '手動')}」？</b><span>${cx ? esc(dm.desc || '動作會停下來等你按允許') + '。' : '他每個動作都會停下來等你按允許。'}${bg ? '開在電腦背景，可以在手機替他按允許。' : '開在 App 或其他視窗，要到那個視窗按允許。'}</span></div></div>` +
+          `<button class="mbtn go" id="pmyes">確定切換</button><button class="mbtn" id="pmno">算了</button></div>`
+      }
+      h += sec(0, (p.hookBlocked ? line(`⚠ 這台電腦的安全設定（${p.hookBlocked}）擋住了外掛的權限掛點：他可能停在允許畫面，手機收不到，請到電腦上按`) : '') + (sw.length ? sw.map(line).join('') : '') + (claude && cap.model === RELOAD ? line(RELOAD) : '') + grid + manual)
+      // 2. 對話：整理記憶、清空重來（兩段式照舊，留在這段，顧問條件 3）
+      h += sec(1, (claude && cap.key === RELOAD ? line(RELOAD) : '') +
+        `<button class="mrow"${cap.key ? dk(cap.key) : ' data-k="compact"'}><span><b>整理記憶</b><small>把舊的對話壓縮成摘要，騰出記憶</small></span></button>` +
+        `<button class="mbtn danger${arm === 'clear' ? ' sure armrow' : ''}"${cap.key ? dk(cap.key) : ' data-k="clear"'}>${arm === 'clear' ? '再按一次確定' + (cx ? '開新對話' : '清空') : cx ? '開新對話' : '清空重來'}</button>`)
+      // 3. 人事：資料表、員工檔案、升為主管／改回員工、調部門
+      h += sec(2, `<div class="mcard kvs">${row('來源', esc(srcText(p) || '還不知道'))}${row('標題', p.title && esc(p.title))}${row('工具', p.tool && esc(p.tool))}${row('團隊', p.team && esc(p.team))}${row('名稱', p.agent && esc(p.agent))}</div>` +
+        (claude ? '<button class="mrow" data-p="profile"><span><b>員工檔案</b></span></button>' : '') +
         (p.role === 'manager' ? '<button class="mrow" data-p="demote"><span><b>改回員工</b></span></button>'
           : p.kind ? `<button class="mrow"${dk('主管只能是 Claude')}><span><b>升為主管</b><small>主管只能是 Claude</small></span></button>` // 使用者 11-24
           : '<button class="mrow" data-p="promote"><span><b>升為主管</b></span></button>') +
-        team + summon +
-        // 關掉（可 --resume）跟解雇分開（設計 windows-hire 6.）：只給終端機、背景開的 Claude
-        (claude && !cap.fire && (p.src || p.host) !== 'app' && arm !== 'fire' ? `<button class="mbtn" data-f="close">關掉（之後可以接回來）</button>${line('對話結束、紀錄留著；在電腦上 claude --resume 接得回來')}` : '') +
-        (cap.fire ? `<button class="mbtn danger"${dk(cap.fire)}>解雇</button>`
-          : arm === 'fire' ? `<div class="mcard warn"><i class="ico warn"></i><div><b>確定刪除 ${esc(p.plate)}？</b><span>${claude ? '對話會結束、Claude app 裡封存、電腦上的紀錄丟到垃圾桶（倒垃圾前還救得回來）' : 'Codex 會關掉，電腦上的紀錄丟到垃圾桶（倒垃圾前還救得回來）'}</span></div></div><button class="mbtn danger sure" data-f="yes">確定解雇</button><button class="mbtn" data-f="no">算了</button>`
-          : '<button class="mbtn danger" data-f="ask">解雇</button>')
-    } else {
-      if (app) h = line(whereOf(p) + '，只能傳話')
-      else h = (claude && cap.key === RELOAD ? line(RELOAD) : '') +
-        `<button class="mrow"${cap.key ? dk(cap.key) : ' data-k="compact"'}><span><b>整理記憶</b><small>把舊的對話壓縮成摘要，騰出記憶</small></span></button>` +
-        `<button class="mbtn danger${arm === 'clear' ? ' sure' : ''}"${cap.key ? dk(cap.key) : ' data-k="clear"'}>${arm === 'clear' ? '再按一次確定' + (cx ? '開新對話' : '清空') : cx ? '開新對話' : '清空重來'}</button>`
+        team + summon)
+      // 4. 危險：只放解雇，兩段式，放最底下（顧問裁示 2）
+      // 關掉（可 --resume）跟解雇分開（公開版 0.64.0，設計 windows-hire 6.）：只給終端機、背景開的 Claude
+      const close = claude && !cap.fire && (p.src || p.host) !== 'app' && arm !== 'fire' ? `<button class="mbtn" data-f="close">關掉（之後可以接回來）</button>${line('對話結束、紀錄留著；在電腦上 claude --resume 接得回來')}` : ''
+      h += sec(3, close + (cap.fire ? `<button class="mbtn danger"${dk(cap.fire)}>解雇</button>`
+        : arm === 'fire' ? `<div class="armrow"><div class="mcard warn"><i class="ico warn"></i><div><b>確定刪除 ${esc(p.plate)}？</b><span>${claude ? '對話會結束、Claude app 裡封存、電腦上的紀錄丟到垃圾桶（倒垃圾前還救得回來）' : p.kind === 'agy' ? 'agy 會關掉，對話紀錄留在 agy 那邊' : 'Codex 會關掉，電腦上的紀錄丟到垃圾桶（倒垃圾前還救得回來）'}</span></div></div><button class="mbtn danger sure" data-f="yes">確定解雇</button><button class="mbtn" data-f="no">算了</button></div>`
+        : '<button class="mbtn danger" data-f="ask">解雇</button>'))
     }
+    const card = $('card'), keepTop = card.scrollTop // 重畫（例如換模型確認完）時捲動位置不跳（顧問條件 2）
     body.innerHTML = h
+    card.scrollTop = keepTop
+    const armEl = body.querySelector('.armrow'); if (armEl) armEl.scrollIntoView({ block: 'nearest' }) // 兩段式展開：把確認列捲進畫面
     body.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', () => toast(b.dataset.why)))
     body.querySelectorAll('[data-ho2]').forEach(b => b.addEventListener('click', () => hoPost(p, b.dataset.ho2, false, b)))
     body.querySelectorAll('[data-mv]').forEach(b => b.addEventListener('click', () => b.classList.contains('on') ? 0 : cfgPost(p, '/model', { model: b.dataset.mv }, b)))
@@ -825,7 +957,7 @@
       el.innerHTML = `<div class="tm">我${it.at ? '｜' + hm(it.at) : ''}</div><div class="t">${esc(it.text || '')}${it.img ? `<div class="im">圖片 ×${it.img}</div>` : ''}</div>`
     } else if (it.k === 'ai') {
       el.className = 'cb ai'
-      const who = (whoOf(chat.id) || {}).kind === 'codex' ? 'Codex' : 'Claude'
+      const who = { codex: 'Codex', agy: 'agy' }[(whoOf(chat.id) || {}).kind] || 'Claude'
       el.innerHTML = `<div class="tm">${who}${it.at ? '｜' + hm(it.at) : ''}</div><div class="md">${md(it.text || '')}</div>`
     } else if (it.k === 'tool') {
       el.className = 'ct run'
@@ -989,7 +1121,9 @@
     drawLive(p)
     if (!p.away) drawAsk(p); else { $('chask').hidden = true; chat.askKey = '' }
     const sent = $('chsent')
-    const st1 = !ro && p.cmd && Date.now() - p.cmd.at < 10 * 60000 && !sent.dataset.err ? `「${p.cmd.text.slice(0, 30)}」${{ pending: '已送出，等它收', delivered: '它收到了', expired: '10 分鐘沒被收，作廢了' }[p.cmd.state] || ''}` : null
+    // 自己送出的結果不被重畫蓋掉：成功（dataset.ok＝時間）留 5 秒，失敗（dataset.err）留到下一次送出或換頁（顧問「照片已送出」裁示）
+    const mine = sent.dataset.err || (sent.dataset.ok && Date.now() - Number(sent.dataset.ok) < NOTE_OK_MS)
+    const st1 = !ro && p.cmd && Date.now() - p.cmd.at < 10 * 60000 && !mine ? `「${p.cmd.text.slice(0, 30)}」${{ pending: p.cmd.warn ? `已送出，但${p.cmd.warn}` : '已送出，等它收', delivered: '它收到了', expired: '10 分鐘沒被收，作廢了' }[p.cmd.state] || ''}` : null
     if (st1 !== null && sent.textContent !== st1) sent.textContent = st1
   }
   // ---------- 正在寫（B1，GET /live.json）：只對開著的這一頁每秒問一次；伺服器同一位 0.7 秒內只擷取一次 ----------
@@ -1089,8 +1223,9 @@
     show()
     if (chat) clearInterval(chat.timer)
     chat = { id: p.id }
+    chatAtt.clear() // 換人：圖不跟過去
     $('chname').textContent = `${p.role === 'manager' ? '★ ' : ''}${p.plate}`
-    $('chsent').textContent = ''; delete $('chsent').dataset.err
+    $('chsent').textContent = ''; delete $('chsent').dataset.err; delete $('chsent').dataset.ok
     // Q 版大頭（D）：放大約兩倍，貼狀態列左下、頭探進標題列；名牌與狀態列左邊讓到小人實際寬度
     const ch = $('chchibi'), cu = window.PO_KV ? window.PO_KV.chibi(p.species) : ''
     ch.onload = () => { const w = ch.naturalHeight ? Math.min(96, Math.round(100 * ch.naturalWidth / ch.naturalHeight)) : 96; cv.style.setProperty('--kvw', (12 + w + 6) + 'px') }
@@ -1101,7 +1236,7 @@
     reopen()
     chatStatus()
   }
-  function closeChat() { if (chat) clearInterval(chat.timer); chat = null; if (fromChat) show(); unpop(cv, () => { if (!chat) clog.innerHTML = '' }) }
+  function closeChat() { if (chat) clearInterval(chat.timer); chat = null; chatAtt.clear(); if (fromChat) show(); unpop(cv, () => { if (!chat) clog.innerHTML = '' }) }
   $('chback').addEventListener('click', closeChat)
   $('chcfg').addEventListener('click', () => { const p = chat && find(chat.id); if (p) openSettings(p); else toast(chat && awayOf(chat.id) ? '在 App 裡的 Codex 先接回後台才能設定' : '這位已經不在線') })
   $('chnew').addEventListener('click', () => { clog.scrollTop = clog.scrollHeight; $('chnew').hidden = true })
@@ -1116,24 +1251,28 @@
     ev.preventDefault(); $(form).requestSubmit()
   })
   ctext.addEventListener('input', () => { ctext.style.height = 'auto'; ctext.style.height = Math.min(ctext.scrollHeight, 160) + 'px' })
-  const chSay = t => { $('chsent').textContent = t }
   $('chsay').addEventListener('submit', async ev => {
     ev.preventDefault()
-    if (!chat || !ctext.value.trim()) return
-    const btn = $('chsend'), sent = $('chsent'), ctx = chatCtx()
+    const a = chatAtt
+    if (!chat) return
+    const att = attReady(a)
+    if (att === false) return
+    if (!att && !ctext.value.trim()) return
+    const btn = $('chsend'), sent = $('chsent'), ctx = { ...chatCtx(), att }
     if (!sendLock('chat')) return
     btn.disabled = true
     let j
-    try { j = await post('/command', { id: ctx.id, text: ctx.text }) } finally { btn.disabled = false; sendUnlock('chat') }
-    if (!chatStill(ctx)) { toast(j.ok ? j.text || '已送出，等它收' : j.unsure ? `不確定有沒有收到：${j.error}` : `沒送出：${j.error || j.text || '連不到電腦'}`); return }
-    if (j.ok) { if (clearIfSame(ctext, ctx)) ctext.style.height = 'auto'; delete sent.dataset.err; sent.textContent = j.text || '已送出，等它收' }
-    else { sent.dataset.err = '1'; sent.textContent = j.unsure ? `不確定有沒有收到：${j.error}` : `沒送出：${j.error || j.text || '連不到電腦'}`; setTimeout(() => delete sent.dataset.err, 5000) }
+    try { j = await sendWith(ctx) } finally { btn.disabled = false; sendUnlock('chat') }
+    if (!chatStill(ctx)) { toast(sentMsg(j, !!ctx.att)); return }
+    if (j.ok) { if (clearIfSame(ctext, ctx)) ctext.style.height = 'auto'; a.clearIf(ctx.att); delete sent.dataset.err; sent.dataset.ok = String(Date.now()); sent.textContent = j.text || (ctx.att ? '照片已送出，等它收' : '已送出，等它收') }
+    else { delete sent.dataset.ok; sent.dataset.err = '1'; sent.textContent = sentMsg(j, !!ctx.att) } // 失敗：圖和文字都留著；原因留到下一次送出或換頁（不再 5 秒就消失）
   })
-  $('chphoto').addEventListener('click', () => { if (chat) askPhoto(chSay, () => ({ ...chatCtx(), box: ctext }), chatStill, 'chat') })
 
   // 給 v2/scene.js（場景、人事室、協作桌）用的
   window.PO = {
-    demo: DEMO, demoN, esc, md, toast, post, choosePhoto, sendLock, sendUnlock, reqLock, reqUnlock, reqBusy, cfgOpts, EFFORTS, PERMS, sheet, sheetId, LOADING, pop, unpop, isOn, RM, closeSheet, show, openChat, openAwayChat: id => { const p = awayOf(id); if (p) openChat(p); else toast('這位已經不在 App 清單上') }, openHire, openQueue, openPay, openShift, openProfile, load,
+    __cardAtt: cardAtt, // e2e 用（塞假的大圖量 8 MB 上限）
+    __openSub: openSub, // e2e 用：舊的 sub.kind（home 等）也要開整頁設定（顧問條件 1）
+    demo: DEMO, demoN, esc, md, toast, post, attachTo, attReady, photoField, sendLock, sendUnlock, reqLock, reqUnlock, reqBusy, cfgOpts, EFFORTS, PERMS, sheet, sheetId, LOADING, pop, unpop, isOn, RM, closeSheet, show, openChat, openAwayChat: id => { const p = awayOf(id); if (p) openChat(p); else toast('這位已經不在 App 清單上') }, openHire, openQueue, openPay, openShift, openProfile, load,
     state: () => st, people, find, onState: f => { listeners.push(f); if (st) f(st) },
   }
   load()

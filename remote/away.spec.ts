@@ -18,7 +18,7 @@ test('the away list uses the plate the card had while online (name + same-name n
   ], deps({ plates: { [T(1)]: '行程助理②' } }))
   expect(v.map(x => [x.plate, x.at, x.handedOff, x.resumable])).toEqual([['行程助理②', 2000, false, true], ['報價小幫手', 1000, true, true]])
   // 中文的 ListAgents 名優先於職稱（同 chinesePlates）；最多 10 字
-  expect(awayView([{ id: T(3), s: { name: 'x', title: 'title', agent: '整理客戶名單的助手一二' }, handedOff: false, at: 1 }], deps())[0].plate).toBe('整理客戶名單的助手一')
+  expect(awayView([{ id: T(3), s: { name: 'x', title: 'title', agent: '整理客戶名單的助手一二三' }, handedOff: false, at: 1 }], deps())[0].plate).toBe('整理客戶名單的助手一')
 })
 
 test('threads whose record is gone (trashed, moved by firing) are not listed; same names are all listed, newest first', () => {
