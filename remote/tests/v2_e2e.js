@@ -227,20 +227,33 @@ const { chromium } = require('playwright-core')
   await p.evaluate(id => PO.openChat(PO.find(id)), who.id); await p.waitForTimeout(400)
   ok(await noHScroll(p), '完整對話 390 寬沒有橫捲')
   await p.click('#chcfg'); await p.waitForTimeout(400)
-  // 重畫清單第 4 項（顧問裁示）：⚙ 一次就到整頁設定，四段依序：智力與模式、對話、人事、危險（只有解雇）；沒有首頁、沒有子頁入口
+  // 重畫清單第 4 項（顧問裁示）：⚙ 一次就到整頁設定，四段依序：模型與用量（0.66.1 前叫智力與模式）、對話、人事、危險（只有解雇）；沒有首頁、沒有子頁入口
   ok(await p.isVisible('#card') && (await p.textContent('#c2title')) === '設定' && await p.locator('#c2body [data-sub]').count() === 0, '⚙ 設定一次就到整頁（沒有首頁、沒有子頁入口）')
-  ok(JSON.stringify(await p.$$eval('#c2body h3.setsec', hs => hs.map(h => h.textContent))) === JSON.stringify(['智力與模式', '對話', '人事', '危險']), '設定四段依序：智力與模式、對話、人事、危險')
+  ok(JSON.stringify(await p.$$eval('#c2body h3.setsec', hs => hs.map(h => h.textContent))) === JSON.stringify(['模型與用量', '對話', '人事', '危險']), '設定四段依序：模型與用量、對話、人事、危險')
   {
+    // 0.66.1（使用者 11/29「要按一下會彈出下拉式選單，名稱改成模型與用量」，選「整塊一顆按鈕」）：平常一顆按鈕寫目前設定、沒有三欄；
+    // 按了在按鈕下面彈出三欄、蓋在後面的段落上（不推開版面）；點選單外面收起
+    const dd = () => p.evaluate(() => { const b = document.querySelector('#c2body [data-cfgsum]'), h = document.querySelector('#c2body h3.setsec[data-sec="1"]'), pop = document.querySelector('#c2body .cfgpop')
+      return { btn: b ? b.textContent : null, exp: b && b.getAttribute('aria-expanded'), grid: document.querySelectorAll('#c2body .cfg3').length, h1: h ? Math.round(h.getBoundingClientRect().top) : -1,
+        over: pop ? getComputedStyle(pop).position === 'absolute' && pop.getBoundingClientRect().top >= b.getBoundingClientRect().bottom : null } })
+    const d0 = await dd()
+    ok(d0.btn && d0.btn.length > 2 && !d0.btn.includes('還不知道') && d0.btn.endsWith('▾') && d0.exp === 'false' && d0.grid === 0, `0.66.1 模型與用量平常是一顆按鈕寫目前設定、三欄收著（「${d0.btn}」）`)
+    await p.click('#c2body [data-cfgsum]'); await p.waitForTimeout(250)
+    const d1 = await dd()
+    ok(d1.grid === 1 && d1.exp === 'true' && d1.btn.endsWith('▴') && d1.over && d1.h1 === d0.h1, `0.66.1 按一下在按鈕下面彈出三欄、蓋在後面段落上（對話段標題 ${d0.h1}→${d1.h1}）`)
+    await p.click('#c2title'); await p.waitForTimeout(250)
+    ok((await dd()).grid === 0, '0.66.1 點選單外面就收起')
+    await p.click('#c2body [data-cfgsum]'); await p.waitForTimeout(250)
     const secOf = async sel => p.evaluate(s => { const el = document.querySelector('#c2body ' + s); if (!el) return -1; let n = -1; for (const h of document.querySelectorAll('#c2body h3.setsec')) if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) n = +h.dataset.sec; return n }, sel)
     // 示意的人可能不能按鍵（打斷、清空會灰掉、沒有 data-k）：照字找
     const secText = async t => p.evaluate(t => { const el = [...document.querySelectorAll('#c2body button, #c2body h4, #c2body select')].find(e => e.textContent.includes(t)); if (!el) return -1; let n = -1; for (const h of document.querySelectorAll('#c2body h3.setsec')) if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) n = +h.dataset.sec; return n }, t)
     const where = { 模型: await secText('模型'), 整理記憶: await secText('整理記憶'), 清空: await secText('清空重來'), 調部門: await secText('調部門'), 解雇: await secText('解雇') }
-    ok(where.模型 === 0 && where.整理記憶 === 1 && where.清空 === 1 && where.調部門 === 2 && where.解雇 === 3, '模型在智力與模式、整理記憶與清空在對話、調部門在人事、解雇在危險 ' + JSON.stringify(where))
+    ok(where.模型 === 0 && where.整理記憶 === 1 && where.清空 === 1 && where.調部門 === 2 && where.解雇 === 3, '模型在模型與用量、整理記憶與清空在對話、調部門在人事、解雇在危險 ' + JSON.stringify(where))
     ok((await p.evaluate(() => document.getElementById('card').scrollTop)) === 0, '開頁捲在最上面')
     // 0.66.0 合併公開版：人事段有「叫他的團隊成員」、危險段有「關掉（之後可以接回來）」，跟解雇分開（只給終端機、背景開的 Claude）
     const mg = { 叫成員: await secText('叫他的團隊成員'), 關掉: await secText('關掉（之後可以接回來）') }
     ok(mg.叫成員 === 2 && mg.關掉 === 3, `叫團隊成員在人事、關掉在危險（${JSON.stringify(mg)}）`)
-    // 智力與模式三欄（使用者 11/27 手繪）：模型寬欄｜投入｜模式；Fable ⚠；投入最高在上、低在下；模式自動在上、手動在下；390 寬不橫捲
+    // 模型與用量三欄（使用者 11/27 手繪；0.66.1 起在彈出選單裡）：模型寬欄｜投入｜模式；Fable ⚠；投入最高在上、低在下；模式自動在上、手動在下；390 寬不橫捲
     const c3 = await p.evaluate(() => {
       const cols = [...document.querySelectorAll('#c2body .cfg3 .c3col')]
       const names = col => [...col.querySelectorAll('.c3cell b')].map(b => b.textContent)
@@ -259,7 +272,7 @@ const { chromium } = require('playwright-core')
         sideBySide: r.length === 3 && r[0].top === r[1].top && r[1].top === r[2].top && r[0].right <= r[1].left && r[1].right <= r[2].left, wide: r.length === 3 && r[0].width > r[1].width,
         on: [...document.querySelectorAll('#c2body .cfg3 .c3cell.on')].length, noH: document.documentElement.scrollWidth <= innerWidth + 1 }
     })
-    ok(c3.n === 3 && c3.heads.join('|') === '模型|投入|模式' && c3.sideBySide && c3.wide, '智力與模式三欄並排（模型最寬）' + JSON.stringify(c3.heads))
+    ok(c3.n === 3 && c3.heads.join('|') === '模型|投入|模式' && c3.sideBySide && c3.wide, '模型與用量三欄並排（模型最寬）' + JSON.stringify(c3.heads))
     ok(c3.m[0] && c3.m[0].startsWith('Fable') && c3.m.at(-1).startsWith('Haiku') && JSON.stringify(c3.warn) === JSON.stringify([c3.m[0]]), `模型由上到下 Fable…Haiku，只有 Fable 有 ⚠（${c3.m.join('、')}）`)
     ok(JSON.stringify(c3.tiers) === JSON.stringify(['博士後⚠', '大學生', '高中生', '國小生']) && c3.tierRight, `模型格右半是程度標籤（${c3.tiers.join('、')}），在名字右邊、不超出格子`)
     ok(c3.tierX.length === 1, `模型格的分隔線上下對成一直線（x＝${c3.tierX.join('、')}）`)
@@ -339,6 +352,8 @@ const { chromium } = require('playwright-core')
     if (cm) {
       await p.route(/\/state\.json/, canRoute); await p.waitForTimeout(2500)
       await p.evaluate(id => { PO.show(PO.find(id)); PO.__openSub('all') }, cm.id); await p.waitForTimeout(300)
+      const openDD = async () => { if (!(await p.locator('#c2body .cfgpop').count())) { await p.click('#c2body [data-cfgsum]'); await p.waitForTimeout(200) } }
+      await openDD()
       const np0 = p.posts.length
       // 示意模式的 /model 在頁面裡直接回假結果（不經網路），「確認中」量不到：模型格直接套上按下時的樣式量版面——程度標籤不超出格子、分隔線還是一直線、名字一行
       const mc = await p.evaluate(() => { const c = document.querySelector('#c2body .c3col.wide .c3cell:not(.on)'); c.classList.add('pending'); const r = c.getBoundingClientRect(), t = c.querySelector('.c3tier'), b = c.querySelector('b')
@@ -346,6 +361,7 @@ const { chromium } = require('playwright-core')
         c.classList.remove('pending'); return out })
       ok(mc.inside && mc.oneLine && mc.xs === 1, '模型格按下時的樣式：程度標籤不超出格子、分隔線一直線、名字一行 ' + JSON.stringify(mc))
       for (const [path, sel] of [['/effort', '#c2body [data-ev]:not(.on)'], ['/perm', '#c2body [data-pv]:not(.on):not([data-pv="default"])']]) {
+        await openDD() // 0.66.1：上一格回應後選單收起了
         const h0 = await p.locator(sel).first().evaluate(c => c.getBoundingClientRect().height)
         await p.route('**' + path, r => setTimeout(() => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, text: '（e2e 假回應）' }) }), 1500), { times: 1 })
         await p.locator(sel).first().click(); await p.waitForTimeout(300)
@@ -354,6 +370,7 @@ const { chromium } = require('playwright-core')
         ok(busy.below && busy.cellClean && Math.abs(busy.h - h0) < 1, `${path} 確認中：字在三欄下面一行、按的格子標出來且不變高（${h0}→${busy.h}）`)
         await p.waitForTimeout(1700)
         ok(await p.locator('#c2body small.c3busy, #c2body .c3cell.pending').count() === 0, `${path} 回應後「確認中…」和標示都拿掉`)
+        ok(await p.locator('#c2body .cfgpop').count() === 0, `0.66.1 ${path} 選完一格、回應後選單收起`)
       }
       await p.click('#close2'); await p.waitForTimeout(150)
       await p.unroute(/\/state\.json/, canRoute)
@@ -378,10 +395,12 @@ const { chromium } = require('playwright-core')
         ok(await inView() && Math.abs(y1 - y0) <= 2, `清空按第一下：確認列在畫面裡，整段重畫捲動不跳（${y0} → ${y1}）`)
         await p.click('#close2'); await p.waitForTimeout(150); await p.evaluate(id => { PO.show(PO.find(id)); PO.__openSub('all') }, cx.id); await p.waitForTimeout(300)
       } else log.push('（這位 Codex 不能清空，略過清空確認列）')
+      await p.click('#c2body [data-cfgsum]'); await p.waitForTimeout(200) // 0.66.1：模型與用量先展開
       if (await p.locator('#c2body [data-pv="default"]:not(.on)').count()) {
         await p.evaluate(() => { document.getElementById('card').scrollTop = 0 })
         await p.click('#c2body [data-pv="default"]'); await p.waitForTimeout(300)
         ok(await inView() && await p.locator('#c2body #pmyes').count() === 1, '切到手動按第一下：警告卡和確定鍵在畫面裡')
+        ok(await p.locator('#c2body .cfgpop').count() === 0 && await p.evaluate(() => { const a = document.querySelector('#c2body .armrow'), b = document.querySelector('#c2body [data-cfgsum]'); return !!(a && b && a.getBoundingClientRect().top >= b.getBoundingClientRect().bottom) }), '0.66.1 切到手動：選單收起，警告卡在按鈕下面')
         await p.click('#c2body #pmno'); await p.waitForTimeout(200)
       } else log.push('（這位 Codex 不能切手動，略過手動確認列）')
       ok(p.posts.length === n0, '兩段式只按第一下：沒有送出任何東西')
@@ -390,8 +409,11 @@ const { chromium } = require('playwright-core')
     // 示意資料沒有只能傳話的人：拿一位 Codex，在頁面的名冊裡暫時把五項操作都標成不能（等於 App 開的 Codex），只影響這一頁、下一次輪詢就蓋回去
     const app = S1.people.find(x => x.kind === 'codex' && x.src === 'app') || S1.people.find(x => x.kind === 'codex')
     if (app) {
-      await p.evaluate(id => { const q = PO.find(id); q.can = { model: false, effort: false, perm: false, key: false, fire: false }; q.why = { all: 'App 裡開的 Codex 要到 App 裡操作' }; q.src = 'app'; PO.show(q); PO.__openSub('all') }, app.id); await p.waitForTimeout(300)
-      ok(await p.locator('#c2body h3.setsec').count() === 0 && (await p.textContent('#c2body')).includes('只能傳話') && await p.locator('#c2body select[data-team]').count() === 1, '只能傳話的人：整頁只有說明、調部門')
+      // 0.66.1：改成在同一個 evaluate 裡設好、畫完、馬上量（openSub 同步重畫）；原本等 300ms 再量，輪詢剛好落在中間會蓋回真資料（偶發失敗）
+      const ta = await p.evaluate(id => { const q = PO.find(id); q.can = { model: false, effort: false, perm: false, key: false, fire: false }; q.why = { all: 'App 裡開的 Codex 要到 App 裡操作' }; q.src = 'app'; PO.show(q); PO.__openSub('all')
+        const b = document.getElementById('c2body'); return { secs: b.querySelectorAll('h3.setsec').length, talk: b.textContent.includes('只能傳話'), team: b.querySelectorAll('select[data-team]').length } }, app.id)
+      ok(ta.secs === 0 && ta.talk && ta.team === 1, '只能傳話的人：整頁只有說明、調部門')
+      await p.waitForTimeout(300)
       if (shots) await p.screenshot({ path: `${shots}/settings-talkonly.png` })
       await p.click('#close2'); await p.waitForTimeout(150)
     } else log.push('（示意資料沒有 App 開的 Codex，略過只能傳話設定頁）')
@@ -407,14 +429,14 @@ const { chromium } = require('playwright-core')
     ok((await p.textContent('#hrroom .hr-ents')).includes('48 位在線'), '第一層「員工」入口寫在線人數')
     await p.click('#hrroom [data-l2="staff"]'); await p.waitForTimeout(400)
     ok(await p.isVisible('#hrroom .hr-l2') && !(await p.isVisible('#hrroom .hr-l1')) && (await p.textContent('#hrroom .hr-l2title')) === '員工', '進員工頁（第二層）')
-    // 0.65.4：清單頭像改用 face_<角色>（舊的 <角色>_front 已刪），圖載得到
+    // 0.65.4：清單頭像改用 face_<角色>（舊的 <角色>_front 已刪）；0.66.2 人事室改 chibi_<角色>_<24|32|48>，圖載得到
     const avs = await p.evaluate(async () => {
       const u = [...document.querySelectorAll('#hrroom .hr-av')].map(e => getComputedStyle(e).backgroundImage)
-      const bad = u.filter(x => !/\/v2\/assets\/face_(claude|chatgpt|gemini|deepseek)\.png/.test(x))
+      const bad = u.filter(x => !/\/v2\/assets\/chibi_(claude|chatgpt|gemini|deepseek)_(24|32|48|144)\.png/.test(x))
       const one = (u[0] || '').match(/url\("?([^")]+)/), ok = one ? (await fetch(one[1])).ok : false
       return { n: u.length, bad: bad.slice(0, 2), ok }
     })
-    ok(avs.n > 0 && !avs.bad.length && avs.ok, `人事室員工頭像用 face_*、載得到（${avs.n} 個；不對：${avs.bad.join(',') || '無'}）`)
+    ok(avs.n > 0 && !avs.bad.length && avs.ok, `人事室員工頭像用 chibi_*、載得到（${avs.n} 個；不對：${avs.bad.join(',') || '無'}）`)
     ok(await p.locator('#hrstaff .hr-row').count() === 48, '人事室員工清單 48 人')
     ok(await p.locator('#hrroom .hr-gh').count() >= 2 && (await p.textContent('#hrroom .hr-gh >> nth=-1')).includes('辦公區'), '員工按位置分組（協作桌各一組、辦公區一組）')
     const g0 = await p.locator('#hrroom .hr-grp >> nth=0 >> .hr-row').count()
@@ -726,7 +748,8 @@ const { chromium } = require('playwright-core')
     const IDS = ['im-claude', 'im-codex', 'im-agy'], KIND = [undefined, 'codex', 'agy']
     const ppl = base0.map((x, i) => ({ ...x, id: IDS[i], plate: ['圖甲', '圖乙', '圖丙'][i], kind: KIND[i], host: KIND[i], src: 'tmux', away: false, caps: { send: true, interrupt: false },
       // Codex、agy 帶一筆「上一則指令」（測試員 smallfix2 審）：舊程式每秒重畫時會把完整對話那行換成它，回歸測試才分得出新舊
-      ...(i ? { cmd: { text: '前一則指令', state: 'pending', at: Date.now() } } : {}) }))
+      ...(i ? { cmd: { text: '前一則指令', state: 'pending', at: Date.now() } } : {}),
+      ...(i === 2 ? { agyAuto: true } : {}) })) // 0.66.1：agy 本身自動 → 沒有橫幅，說明在設定頁最上面
     const ip = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage()
     ip.errs = []; ip.on('pageerror', e => ip.errs.push(String(e)))
     const ups = [], cmds = []
@@ -737,6 +760,23 @@ const { chromium } = require('playwright-core')
     await ip.route(/\/command$/, r => { cmds.push(JSON.parse(r.request().postData() || '{}')); r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) }) })
     await ip.goto(base + '/'); await ip.waitForTimeout(2500)
     ok(await ip.isVisible('#agypy') && (await ip.textContent('#agypy')).includes('重跑一次'), '0.65.1 agy 外掛的 Python 不見了：手機頂端提示重跑 install')
+    {
+      // 0.66.1（使用者 11/29「這個不要用橫幅，標示在agy的設定的最上面就好」）：頂端沒有「agy：本身自動」橫幅，名牌 ⚡ 照舊；
+      // 狀態卡不再寫那句；設定頁標題下第一行是醒目說明、沒有關閉鈕；其他人的設定頁沒有
+      const SAY = '這位 agy 本身設定為自動執行'
+      const top = await ip.evaluate(() => document.body.innerText.split('\n').slice(0, 8).join('\n'))
+      ok(!(await ip.locator('#agyautobar').count()) && !(await ip.evaluate(() => document.body.innerText.includes('本身自動：'))) && !top.includes(SAY), '0.66.1 agy 本身自動：頂端沒有橫幅')
+      ok(await ip.evaluate(() => window.PO.find('im-agy').plate.startsWith('⚡')), '0.66.1 agy 本身自動：名牌前的 ⚡ 照舊')
+      await ip.evaluate(() => window.PO.show(window.PO.find('im-agy'))); await ip.waitForTimeout(300)
+      ok(!(await ip.textContent('#card')).includes(SAY), '0.66.1 agy 本身自動：狀態卡上不再寫那句')
+      await ip.evaluate(() => window.PO.__openSub('all')); await ip.waitForTimeout(300)
+      const first = await ip.evaluate(() => { const e = document.getElementById('c2body').firstElementChild; return e ? { cls: e.className, text: e.textContent, btn: e.querySelectorAll('button').length } : null })
+      ok(first && first.cls.includes('agyauto') && first.cls.includes('warn') && first.text.includes(SAY) && first.text.includes('要到 agy 視窗按') && first.btn === 0, '0.66.1 agy 本身自動：設定頁標題下第一行是醒目說明、沒有按鈕')
+      await ip.click('#close2').catch(() => {}); await ip.waitForTimeout(150)
+      await ip.evaluate(() => { window.PO.show(window.PO.find('im-codex')); window.PO.__openSub('all') }); await ip.waitForTimeout(300)
+      ok(!(await ip.locator('#c2body .agyauto').count()), '0.66.1 不是 agy 本身自動的人：設定頁沒有那行')
+      await ip.click('#close2').catch(() => {}); await ip.waitForTimeout(150)
+    }
     // 在頁面裡做一張 3000×1000 的 PNG，貼進輸入框（剪貼簿裡的圖）
     const paste = sel => ip.evaluate(async sel => {
       const c = document.createElement('canvas'); c.width = 3000; c.height = 1000; const g = c.getContext('2d'); g.fillStyle = '#3a7'; g.fillRect(0, 0, 3000, 1000)
@@ -849,7 +889,7 @@ const { chromium } = require('playwright-core')
     const n = await p.locator('#chlog .cb, #chlog .ct').count()
     ok(await p.isVisible('#chat') && !(await p.isVisible('#card')) && n > 0, `真資料點「${claude.plate}」直接進完整對話（${n} 則）`)
     await p.click('#chcfg'); await p.waitForTimeout(400)
-    ok((await p.textContent('#c2title')) === '設定' && (await p.textContent('#c2body')).includes('智力與模式'), '真資料 ⚙ 設定一次就到整頁設定')
+    ok((await p.textContent('#c2title')) === '設定' && (await p.textContent('#c2body')).includes('模型與用量'), '真資料 ⚙ 設定一次就到整頁設定')
     await p.click('#close2'); await p.waitForTimeout(300)
     await p.click('#chback'); await p.waitForTimeout(200)
   }

@@ -155,7 +155,6 @@
   cap = setTimeout(done, 20000)
 })()
 </script>
-<div id="agyautobar" hidden style="position:sticky;top:0;z-index:49;pointer-events:none;background:#e65100;color:#fff;padding:4px 10px;font-size:13px"></div>
 <div id="autobar" hidden style="position:sticky;top:0;z-index:50;background:#b71c1c;color:#fff;padding:6px 10px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span id="autotext"></span><button id="autooff" type="button" style="margin-left:auto">全部關閉</button></div>
 <div id="alertbar" hidden style="background:#fff3e0;color:#b71c1c;padding:6px 10px;font-size:13px"></div>
 <header><span id="count">像素辦公室</span><span id="stale">連線中斷，畫面停在 <b id="at"></b></span><span id="login" style="display:none;color:#c33"></span><button id="hrbtn" type="button">☰ 人事室</button></header>
@@ -277,12 +276,10 @@
     const ch0 = Array.isArray(j && j.autoChanges) ? j.autoChanges : []
     const named = ch0.map(c => c.target === '*' ? '全部' : plate(c.target)) // 名牌加 ⚡ 之前先記下名字（toast 用）
     if (on) for (const p of j.people || []) if (a.all || a.ids.includes(p.id)) p.plate = '⚡' + p.plate
-    // 0.65.0：agy 本身設定為自動執行（全域 permissionPreset）＝另一段橫幅、名牌 ⚡；跟辦公室的自動允許分開，不放關閉鈕（顧問 ③）
+    // 0.65.0：agy 本身設定為自動執行（全域 permissionPreset）＝名牌 ⚡；跟辦公室的自動允許分開。
+    // 0.66.1：不放橫幅（使用者 11/29「標示在agy的設定的最上面就好」），說明在他的設定頁最上面（drawSub 的 AGY_AUTO_NOTE）
     const agyAuto = (j.people || []).filter(p => p.kind === 'agy' && p.agyAuto && !(on && (a.all || a.ids.includes(p.id))))
-    const ab0 = $('agyautobar')
     agyBusy = agyAuto.length > 0
-    if (agyAuto.length) { ab0.textContent = '⚡ agy：本身自動：' + agyAuto.map(p => p.plate).slice(0, 6).join('、') + (agyAuto.length > 6 ? ` 等 ${agyAuto.length} 位` : ''); ab0.hidden = false }
-    else ab0.hidden = true
     for (const p of agyAuto) p.plate = '⚡' + p.plate
     for (const p of j.people || []) if (p.kind === 'agy' && p.surface === 'app') p.plate = p.plate + '・App' // Gemini App 裡的對話：名牌小標
     for (const p of j.people || []) if (p.verWarn && p.verWarn.level === 'bad') p.plate = '⚠' + p.plate // 0.65.1：外掛已知有問題（卡片寫原因和解法）
@@ -729,23 +726,24 @@
   const ck = on => on ? ' on' : ''
   const dk = w => w ? ` aria-disabled="true" data-why="${esc(w)}"` : ''
 
-  // 二級：設定一頁（重畫清單第 4 項，使用者 11-27「不要二級選單」、顧問裁示）：智力與模式、對話、人事、危險四段排在同一頁
+  // 二級：設定一頁（重畫清單第 4 項，使用者 11-27「不要二級選單」、顧問裁示）：模型與用量（0.66.1 前叫智力與模式）、對話、人事、危險四段排在同一頁
   // sub＝{ kind: 'all', id }；舊的 kind（home／cfg／hr／talk，例如還沒重整的頁面）一律當成整頁設定（顧問條件 1）
   // arm＝按兩次的動作（clear／fire）或手動確認（manual）；subSeq 換頁就加一（晚到的回應靠它判斷）
-  let sub = null, arm = '', subSeq = 0, subKey = '', c1Top = 0
-  const SET_SECS = ['智力與模式', '對話', '人事', '危險']
+  // cfgOpen：「模型與用量」那顆按鈕的三欄選單開著（0.66.1，使用者 11/29「要按一下會彈出下拉式選單，名稱改成模型與用量」，選「整塊一顆按鈕」）
+  let sub = null, arm = '', subSeq = 0, subKey = '', c1Top = 0, cfgOpen = false
+  const SET_SECS = ['模型與用量', '對話', '人事', '危險']
   function openSub(kind) {
     const card = $('card')
     if (!sub) c1Top = card.scrollTop
     void kind
-    sub = { kind: 'all', id: picked }; arm = ''; subSeq++; subKey = ''
+    sub = { kind: 'all', id: picked }; arm = ''; subSeq++; subKey = ''; cfgOpen = false
     $('c1').hidden = true; $('c2').hidden = false; card.scrollTop = 0
     if (!RM.matches) { const c2 = $('c2'); c2.classList.remove('c2in'); void c2.offsetWidth; c2.classList.add('c2in') }
     drawSub()
   }
   function closeSub(keepCard) {
     if (!sub) return
-    sub = null; arm = ''; subSeq++; subKey = ''
+    sub = null; arm = ''; subSeq++; subKey = ''; cfgOpen = false
     $('c2').hidden = true; $('c1').hidden = false
     if (keepCard) { $('card').scrollTop = c1Top; if (!RM.matches) { const c1 = $('c1'); c1.classList.remove('c1back'); void c1.offsetWidth; c1.classList.add('c1back') } }
   }
@@ -758,9 +756,11 @@
   }
   $('c2back').addEventListener('click', () => { if (fromChat && sub) show(); else closeSub(true) })
   $('close2').addEventListener('click', () => show())
+  // 0.66.1：「模型與用量」選單開著時，點選單和那顆按鈕以外的地方就收起（冒泡階段：被點的按鈕自己的動作先做）
+  document.addEventListener('click', e => { if (!cfgOpen || !sub || cfgPending) return; if (e.target.closest && e.target.closest('.cfgdd')) return; cfgOpen = false; subKey = ''; drawSub() })
 
   // /model、/perm、/effort 要等伺服器確認（1～4 秒）：按的那列顯示「確認中…」、整頁按鈕停用；同時只送一個；回應時頁面換了就只更新資料
-  let cfgPending = '' // 審查 16：員工卡交接、智力與模式、離線（在 App 裡）入口共用這一把；值＝送出中那位的 id
+  let cfgPending = '' // 審查 16：員工卡交接、模型與用量、離線（在 App 裡）入口共用這一把；值＝送出中那位的 id
   const reqLock = id => { if (cfgPending) { toast('上一個還在確認，等一下再按'); return false } cfgPending = id || '1'; return true }
   const reqUnlock = () => { cfgPending = '' }
   const reqBusy = () => !!cfgPending
@@ -775,7 +775,7 @@
     try { j = await post(path, { id: p.id, ...body }) } finally { cfgPending = ''; btns.forEach(b => { b.disabled = false }); tip.remove(); if (el) el.classList.remove('pending') }
     toast(`${p.plate}：${j.text || j.error || '沒有回應'}`)
     if (subSeq !== n0 || !sub || sub.id !== p.id) { load(); return }
-    arm = ''; subKey = ''; await load() // 留在這頁，打勾跟著新值移
+    arm = ''; subKey = ''; cfgOpen = false; await load() // 留在這頁，打勾跟著新值移；選完一格送出、回應後收起選單（0.66.1）
   }
 
   /** 第一層的狀態列：「正在寫・Opus・中・自動・記憶 40%」；待核准、錯誤另起一行警示 */
@@ -813,7 +813,7 @@
     const cap = capOf(p), app = talkOnly(p, cap), ho = handoffOf(p)
     if (hoAsk && (hoAsk.id !== p.id || !ho || ho.to !== hoAsk.to || ho.why)) hoAsk = null // 換人、方向變了、不能交了：確認作廢
     // agy（0.65.0）：本身自動、外掛舊版的說明（App 的「不能打斷、傳話下一輪收到」在 why.all，二級照舊顯示）
-    const agyNote = p.kind !== 'agy' ? '' : [p.surface === 'app' ? '在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到' : '', p.agyAuto ? '這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按' : '', p.agyOld ? 'agy 外掛是舊版：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', p.agyPyGone ? 'agy 外掛用的 Python 不見了（升級或移除過 Python），它的狀態不會再更新：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', wakeLine(p)].filter(Boolean).map(t => `<div class="note">${esc(t)}</div>`).join('')
+    const agyNote = p.kind !== 'agy' ? '' : [p.surface === 'app' ? '在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到' : '', p.agyOld ? 'agy 外掛是舊版：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', p.agyPyGone ? 'agy 外掛用的 Python 不見了（升級或移除過 Python），它的狀態不會再更新：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '', wakeLine(p)].filter(Boolean).map(t => `<div class="note">${esc(t)}</div>`).join('')
     // 0.65.6：電腦（本機金鑰）招的、招聘時和現在都是自動模式（伺服器算好 autoByPC；agy 一律沒有）。名牌不加記號，只在這裡寫一行
     const pcNote = p.autoByPC === true && p.kind !== 'agy' ? '<div class="note pcauto">電腦招的・自動模式</div>' : ''
     // 0.65.1：外掛太舊：比伺服器舊＝灰字「舊版」；已知有問題＝紅字寫原因和解法
@@ -838,13 +838,15 @@
   }
 
   // ---------- 二級內容 ----------
+  // 0.66.1：agy 本身自動的說明放在設定頁標題下第一行（不放關閉鈕：是 agy 的全機設定，辦公室改不了）
+  const AGY_AUTO_NOTE = '⚡ 這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按。'
   function drawSub() {
     if (!sub) return
     const p = find(sub.id)
     if (!p) { closeSub(); return }
     if (cfgPending) return // 確認中不重畫（保住「確認中…」）
     const cap = capOf(p), app = talkOnly(p, cap), claude = !p.kind, cx = p.kind === 'codex'
-    const key = [sub.kind, arm, p.model, p.effort, p.perm, p.switching, p.effortSwitching, p.permSwitching, p.role, p.team, p.title, p.tool, p.agent, p.src, p.host, JSON.stringify(cap), JSON.stringify(handoffOf(p)), people().filter(x => x.role === 'manager').map(x => x.agent + x.id).join(',')].join('|')
+    const key = [sub.kind, arm, cfgOpen, p.kind === 'agy' && p.agyAuto, p.model, p.effort, p.perm, p.switching, p.effortSwitching, p.permSwitching, p.role, p.team, p.title, p.tool, p.agent, p.src, p.host, JSON.stringify(cap), JSON.stringify(handoffOf(p)), people().filter(x => x.role === 'manager').map(x => x.agent + x.id).join(',')].join('|')
     if (key === subKey) return
     subKey = key
     $('c2title').textContent = '設定'
@@ -855,15 +857,15 @@
     const bosses = new Map()
     for (const x of people()) if (x.role === 'manager' && x.agent && x.id !== p.id && x.agent !== p.team) bosses.set(x.agent, [...(bosses.get(x.agent) || []), x.plate])
     const team = `<select class="v2team" data-team><option value="">調部門　選擇部門</option>${[...bosses].map(([a, plates]) => `<option value="${esc(a)}">到 ${plates.length > 1 ? `${esc(a)}（${plates.map(esc).join('、')} 同名）` : esc(plates[0])} 底下</option>`).join('')}${p.team ? '<option value="-">不掛主管</option>' : ''}</select>`
-    let h = ''
+    let h = p.kind === 'agy' && p.agyAuto ? `<div class="mcard warn agyauto"><i class="ico warn"></i><div><b>${esc(AGY_AUTO_NOTE)}</b></div></div>` : ''
     const summon = claude ? '<button class="mrow" data-p="summon"><span><b>叫他的團隊成員</b><small>從他專案的角色卡開人，掛在他底下</small></span></button>' : '' // 公開版 0.64.0（設計 windows-hire 4.）
     if (app) {
       // 只能傳話的人（App 開的 Codex 等）：整頁只留一行說明、調部門、接回後台（照舊人事頁 app 的情況）
       // 「接回後台」只給 App 開的 Codex（第一層也有）；終端機視窗的 Codex、agy 都不放（顧問 11-25）
       const ho = p.kind === 'codex' && p.src === 'app' && handoffOf(p), back = ho && ho.to === 'tmux' ? `<button class="mbtn${ho.why ? '' : ' go'}"${ho.why ? dk(ho.why) : ' data-ho2="tmux"'}>${ho.label}</button>${ho.why ? line(ho.why) : ''}` : ''
-      h = line(whereOf(p) + '，只能傳話、調部門') + team + summon + back
+      h += line(whereOf(p) + '，只能傳話、調部門') + team + summon + back
     } else {
-      // 1. 智力與模式（使用者 11/27 手繪）：三欄並排——左寬欄模型（Fable 那格 ⚠ 提醒最貴）、中欄投入程度（最高在上、低在下）、右欄模式（自動在上、手動在下）。
+      // 1. 模型與用量（0.66.1 前叫智力與模式；使用者 11/27 手繪）：三欄並排——左寬欄模型（Fable 那格 ⚠ 提醒最貴）、中欄投入程度（最高在上、低在下）、右欄模式（自動在上、手動在下）。
       //    一格一個選項；選中的打勾，不能用的灰掉（點了說原因）；說明放 title（長按／滑過看）。切到「手動」的警告卡展開在三欄下面
       const c = cfgNow(p), nm = (l, v) => (l.find(e => e.v === v) || {}).name || v
       const sw = [p.switching && `模型切換中 → ${p.switching}`, p.effortSwitching && `投入程度切換中 → ${nm(c.o.efforts, p.effortSwitching)}`, p.permSwitching && `模式切換中 → ${nm(c.o.perms, p.permSwitching)}`].filter(Boolean)
@@ -885,7 +887,12 @@
         manual = `<div class="armrow"><div class="mcard warn"><i class="ico warn"></i><div><b>切到「${esc(dm.name || '手動')}」？</b><span>${cx ? esc(dm.desc || '動作會停下來等你按允許') + '。' : '他每個動作都會停下來等你按允許。'}${bg ? '開在電腦背景，可以在手機替他按允許。' : '開在 App 或其他視窗，要到那個視窗按允許。'}</span></div></div>` +
           `<button class="mbtn go" id="pmyes">確定切換</button><button class="mbtn" id="pmno">算了</button></div>`
       }
-      h += sec(0, (p.hookBlocked ? line(`⚠ 這台電腦的安全設定（${p.hookBlocked}）擋住了外掛的權限掛點：他可能停在允許畫面，手機收不到，請到電腦上按`) : '') + (sw.length ? sw.map(line).join('') : '') + (claude && cap.model === RELOAD ? line(RELOAD) : '') + grid + manual)
+      // 0.66.1：平常只有一顆按鈕寫目前的設定（「Opus 5.5・高・手動 ▾」；切換中寫「模型切換中 → …」），按一下才在按鈕下面彈出三欄；
+      //   選完一格送出、回應後收起；點選單外面也收起；切到手動的警告卡放在按鈕下面（選單先收起，不會被擋住）
+      const now = [c.model ? c.model.name : p.model || '', c.effort && c.effort.name, c.perm ? c.perm.name : p.perm || ''].filter(Boolean).join('・') || '還不知道'
+      const dd = `<div class="cfgdd"><button type="button" class="cfgsum${sw.length ? ' busy' : ''}" data-cfgsum aria-expanded="${cfgOpen}"><span>${esc(sw.length ? sw.join('・') : now)}</span><i>${cfgOpen ? '▴' : '▾'}</i></button>` +
+        (cfgOpen ? `<div class="cfgpop" role="dialog" aria-label="模型與用量">${grid}</div>` : '') + `</div>`
+      h += sec(0, (p.hookBlocked ? line(`⚠ 這台電腦的安全設定（${p.hookBlocked}）擋住了外掛的權限掛點：他可能停在允許畫面，手機收不到，請到電腦上按`) : '') + (claude && cap.model === RELOAD ? line(RELOAD) : '') + dd + manual)
       // 2. 對話：整理記憶、清空重來（兩段式照舊，留在這段，顧問條件 3）
       h += sec(1, (claude && cap.key === RELOAD ? line(RELOAD) : '') +
         `<button class="mrow"${cap.key ? dk(cap.key) : ' data-k="compact"'}><span><b>整理記憶</b><small>把舊的對話壓縮成摘要，騰出記憶</small></span></button>` +
@@ -907,13 +914,16 @@
     const card = $('card'), keepTop = card.scrollTop // 重畫（例如換模型確認完）時捲動位置不跳（顧問條件 2）
     body.innerHTML = h
     card.scrollTop = keepTop
+    const popEl = body.querySelector('.cfgpop'); if (popEl) popEl.scrollIntoView({ block: 'nearest' }) // 彈出的三欄整個捲進畫面
     const armEl = body.querySelector('.armrow'); if (armEl) armEl.scrollIntoView({ block: 'nearest' }) // 兩段式展開：把確認列捲進畫面
     body.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', () => toast(b.dataset.why)))
     body.querySelectorAll('[data-ho2]').forEach(b => b.addEventListener('click', () => hoPost(p, b.dataset.ho2, false, b)))
     body.querySelectorAll('[data-mv]').forEach(b => b.addEventListener('click', () => b.classList.contains('on') ? 0 : cfgPost(p, '/model', { model: b.dataset.mv }, b)))
     body.querySelectorAll('[data-ev]').forEach(b => b.addEventListener('click', () => b.classList.contains('on') ? 0 : cfgPost(p, '/effort', { effort: b.dataset.ev }, b)))
     body.querySelectorAll('[data-pv]').forEach(b => b.addEventListener('click', () => b.classList.contains('on') ? 0
-      : b.dataset.pv === 'default' ? (arm = 'manual', subKey = '', drawSub()) : cfgPost(p, '/perm', { perm: b.dataset.pv }, b)))
+      : b.dataset.pv === 'default' ? (arm = 'manual', cfgOpen = false, subKey = '', drawSub()) : cfgPost(p, '/perm', { perm: b.dataset.pv }, b)))
+    const sumB = body.querySelector('[data-cfgsum]')
+    if (sumB) sumB.addEventListener('click', () => { if (cfgPending) return; cfgOpen = !cfgOpen; if (cfgOpen) arm = ''; subKey = ''; drawSub() })
     const yes = body.querySelector('#pmyes'), no = body.querySelector('#pmno')
     if (yes) yes.addEventListener('click', () => cfgPost(p, '/perm', { perm: 'default' }, yes))
     if (no) no.addEventListener('click', () => { arm = ''; subKey = ''; drawSub() })

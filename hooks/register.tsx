@@ -10,7 +10,7 @@ import { CHAT_KEEP_MS, CHAT_TEXT_MAX, PART_ZH, TASK_KEEP_MS, parseTask, type Par
 import { v2PanelSvg, type V2MenuHit, type V2Opts } from './v2panel'
 import { autoExcluded } from './autoRules'
 import { verWarn } from './pluginVer'
-import { AGY_OFF_NOTE, AGY_PY_GONE, agyAutoBanner, plateShown, autoBanner, autoOnFor, changeText, newChanges, LINK0, cardLines, chatBudget, tableInfo, fresh as srvFresh, fromState, keyOf, linkAfter, linkBadge, mayCall, mergeChat, panelTarget, urlOf, type ChatItem, type Link, type PanelState, type PanelTarget, type StatePerson, type TableMember } from './serverClient'
+import { AGY_AUTO_NOTE, AGY_OFF_NOTE, AGY_PY_GONE, agyAutoAny, plateShown, autoBanner, autoOnFor, changeText, newChanges, LINK0, cardLines, chatBudget, tableInfo, fresh as srvFresh, fromState, keyOf, linkAfter, linkBadge, mayCall, mergeChat, panelTarget, urlOf, type ChatItem, type Link, type PanelState, type PanelTarget, type StatePerson, type TableMember } from './serverClient'
 import { hrSessionStart, hrTurnDone, registerHr, reloadIfIdle, setBusyOf } from './hr'
 import { reloadRefused, shouldReload, type ReloadTry } from './selfreload'
 import { APPROVE_LOG_PY, PHONE_LIVE_PY, WAITER_PY } from './waiter'
@@ -477,6 +477,7 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
   }
 
   // 狀態卡（0.64.0）：狀態、最後說的話、傳話、⏸ 打斷、💬 完整對話；卡在允許只給提示＋唯讀選項（電腦面板按允許排 0.64.1）
+  if (cfgOpenPid && cfgOpenPid !== openCard) cfgOpenPid = null // 0.66.1 測試員第 1 點：卡片關了（×、完整對話、換人）就把「模型與用量」收起，再開是收著的
   if (openCard && surface === 'desktop') {
     const hit = hits.find(h => (h as { what: string }).what === 'person' && (h as { id?: string }).id === openCard)
     const now = renderNow
@@ -525,8 +526,10 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
             }} />
           ) : <Text key="pcard-off" color={MENU_DIM}>{link.why ? `${link.why}：不能傳話` : '伺服器沒開：不能傳話'}</Text>}
           {/* 重畫清單第 4 項（顧問裁示 1）：設定用手機同一套段落小標；電腦這版只重排現有的權限、自動允許（模型、人事、清空、解雇等人事室 pane 那版照同順序補） */}
-          {live ? <Text key="pcard-seth" bold color={MENU_TEXT}>⚙ 設定<Text color={MENU_DIM}>　智力與模式</Text></Text> : null}
-          {/* 智力與模式三欄（使用者 11/27 手繪，跟手機同一套）：模型｜投入｜模式。電腦這版只有模式能換（顧問裁示 1），模型、投入程度只標出目前的 */}
+          {live ? <Text key="pcard-seth" bold color={MENU_TEXT}>⚙ 設定<Text color={MENU_DIM}>　模型與用量</Text></Text> : null}
+          {/* 0.66.1：agy 本身自動執行的說明放設定標題下第一行（原本是頂端橫幅＋卡片說明），跟手機設定頁同一句；不放關閉鈕 */}
+          {live && sp.kind === 'agy' && sp.agyAuto ? <Text key="pcard-agyauto" bold color="yellow" wrap="wrap">{AGY_AUTO_NOTE}</Text> : null}
+          {/* 模型與用量（0.66.1 前叫智力與模式）三欄（使用者 11/27 手繪，跟手機同一套）：模型｜投入｜模式。電腦這版只有模式能換（顧問裁示 1），模型、投入程度只標出目前的 */}
           {live ? (() => {
             const cx = sp.kind === 'codex'
             const models = (cx ? srvState!.codexModels : srvState!.models)
@@ -544,10 +547,16 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
             const whyNot = busy ? [] : [...new Set([!sp.canModel && (sp.whyModel ?? (sp.hasCan ? CFG_CANT : CFG_OLD)), !sp.canEffort && (sp.whyEffort ?? (sp.hasCan ? CFG_CANT : CFG_OLD))].filter(Boolean) as string[])]
             const rowsN = Math.max(models.length, effs.length, perms.length, 1) // 三欄同高：最多格那欄的列數
             if (!models.length && !effs.length && !perms.length) return null
+            // 0.66.1（使用者 11/29「要按一下會彈出下拉式選單，名稱改成模型與用量」，選「整塊一顆按鈕」）：平常只有一顆按鈕寫目前設定
+            //   （「Opus 5.5・高・手動 ▾」；切換中寫「模型切換中 → …」），按了才展開三欄；換完（伺服器回了）就收起
+            const open = cfgOpenPid === pid
+            const nowText = [curM?.name ?? sp.model, effs.find(e => e.v === sp.effort)?.name, permOpts.find(o => o.value === sp.perm)?.label ?? sp.perm].filter(Boolean).join('・') || '還不知道'
+            const sum = <Button key="pcard-cfgsum" label={`${sw.length ? sw.join('・') : nowText} ${open ? '▴' : '▾'}`} onPress={() => { cfgOpenPid = open ? null : pid; $.ui.invalidate('ui.render') }} />
+            if (!open) return <Box key="pcard-cfg3" flexDirection="column">{sum}{busy ? <Text key="pcard-c3-busy" color="yellow">確認中…</Text> : null}</Box>
             return (
               <Box key="pcard-cfg3" flexDirection="column">
+                {sum}
                 {/* 使用者 11/27 回饋：模型名｜程度標籤固定兩欄（分隔線上下一直線、✓ 在最前、⚠ 在標籤後同一欄位）；投入窄、模型寬；三欄同高（格數少的欄平均拉開） */}
-                {sw.map((t, i) => <Text key={`pcard-c3-sw-${i}`} color={MENU_DIM}>{t}</Text>)}
                 <Box key="pcard-c3" flexDirection="row">
                   <Box key="pcard-c3m" flexDirection="column" width={13}>
                     <Text key="pcard-c3m-h" color={MENU_DIM}>模型</Text>
@@ -972,6 +981,8 @@ export const CFG_NO_REPLY = '沒有回應，請看狀態再試'
 export const CFG_CANT = '這位現在不能從電腦換'
 export const CFG_OLD = '伺服器沒給能不能換（可能太舊），先不能從電腦換'
 let cfgBusy: { pid: string; at: number } | undefined
+/** 0.66.1：狀態卡「模型與用量」那顆按鈕展開著的那個人（null＝收起）；換模型、投入、模式有回應（或逾時）就收起 */
+let cfgOpenPid: string | null = null
 /** 按「確定」時再查一次：人還在、伺服器還說能換、沒有在切換中；不行回原因（確認卡只在畫面上暫存，條件 2） */
 export function cfgRecheck(p: StatePerson | undefined, op: 'model' | 'effort' | 'perm'): string | undefined {
   if (!p) return '這位已經不在線'
@@ -994,7 +1005,7 @@ async function cfgRun($: EngineInterface, pid: string, op: 'model' | 'effort' | 
     if (!r) { note(CFG_NO_REPLY, false); return }
     const ok = r.status >= 200 && r.status < 300 && !!r.json?.ok
     note((r.status === 404 ? FEATURE_NOT_YET : String(r.json?.text ?? r.json?.error ?? CFG_NO_REPLY)).slice(0, 60), ok)
-  } finally { if (cfgBusy === me) cfgBusy = undefined; $.ui.invalidate('ui.render') }
+  } finally { if (cfgBusy === me) cfgBusy = undefined; if (cfgOpenPid === pid) cfgOpenPid = null; $.ui.invalidate('ui.render') }
 }
 let cardInputKey = 0
 type ChatPane = { id: string; plate: string; items: ChatItem[]; start: number; end: number; busy: boolean; sending: boolean; inputKey: number; live?: string; err?: string; readOnly?: boolean; open: Set<number> }
@@ -1685,7 +1696,7 @@ function clashNotes(list: Coworker[]): string[] {
 const TITLE_STALE_MS = 30 * 60000 // title 超過這麼久沒更新、又來新指令 = 可能換了工作
 const ERROR_SHOWN_MS = 10 * 60000 // 錯誤摘要在名單上留這麼久
 /** 本外掛版號，＝ .claude-plugin/plugin.json 的 version（升版兩處一起改；測試讀不到 json，沒有自動比對） */
-export const VERSION = '0.66.0'
+export const VERSION = '0.66.2'
 
 // 系統提示那段（英文較省 token；2026-10-31 jacky 裁示從 900 縮到約 340 字元：細節在 skill 與工具說明）
 export const ROLE_SECTION =
@@ -3630,7 +3641,7 @@ export const register: Register = on => {
       const at = sceneW ? cellAt(12, 62, 'desktop', k) : cellAt(GEOM.WALL + 1, GEOM.OPEN_Y + 1, 'desktop', k)
       const badge = panelTgt ? linkBadge(link, panelTgt) : undefined
       const autoLine = srvFresh(srvState, renderNow) ? autoBanner(srvState) : undefined
-      const agyLine = srvFresh(srvState, renderNow) ? agyAutoBanner(srvState) : undefined
+      const agyAuto = srvFresh(srvState, renderNow) && agyAutoAny(srvState)
       const lastChange = srvFresh(srvState, renderNow) ? srvState!.autoChanges[srvState!.autoChanges.length - 1] : undefined
       return (
         <Box flexDirection="column">
@@ -3641,11 +3652,9 @@ export const register: Register = on => {
           {autoLine ? (
             <Box key="po-auto" flexDirection="row">
               <Text key="po-auto-t" bold color="red">{autoLine}</Text>
-              <Button key="po-auto-off" label="全部關閉" onPress={() => void panelAct($, '/auto-allow', { all: true, on: false }, agyLine ? AGY_OFF_NOTE : undefined)} />
+              <Button key="po-auto-off" label="全部關閉" onPress={() => void panelAct($, '/auto-allow', { all: true, on: false }, agyAuto ? AGY_OFF_NOTE : undefined)} />
             </Box>
           ) : null}
-          {/* 0.65.0：agy 本身自動執行（全域設定）另一行，不放關閉鈕（辦公室關不了） */}
-          {agyLine ? <Text key="po-agy-auto" color="yellow">{agyLine}</Text> : null}
           {/* 0.65.1：agy 外掛用的 Python 不見了（hook 全失效，agy 會從名冊消失）：跟手機頂端同一句，重跑 install 才會消失 */}
           {srvFresh(srvState, renderNow) && srvState!.agyPyGone ? <Text key="po-agy-py" wrap="wrap" color="red">{`⚠ ${AGY_PY_GONE}`}</Text> : null}
           {lastChange ? <Text key="po-auto-last" dimColor>{`最近變更：${changeText(lastChange, srvState)}`}</Text> : null}

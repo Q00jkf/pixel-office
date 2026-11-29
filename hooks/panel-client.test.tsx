@@ -2,6 +2,7 @@
 // 測試模式標記、伺服器太舊不重試、關掉 pane 停止輪詢、別人的對話不進 toast／log（顧問條件 2、3、6）
 import { test, expect, mock } from 'claude-code/testing'
 import { LITE_AT, v2PanelSvg } from './v2panel'
+import { AGY_AUTO_NOTE } from './serverClient'
 
 const KEY = 'ab'.repeat(32)
 const SECRET = 'SECRET-REPLY-別人說的話'
@@ -219,6 +220,9 @@ test('0.64.1 permission mode (three columns since 11/27): one button per mode, c
   s.state.people[0].can = { perm: true }; s.state.people[0].perm = 'default'
   const ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  expect(await labels(ui)).toContain('手動 ▾') // 0.66.1：平常一顆按鈕寫目前設定，三欄收著
+  expect(await ui.find({ key: 'pcard-pv-auto' } as any)).toBeFalsy()
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   expect(await labels(ui)).toContain('✓ 手動')
   await ui.press({ key: 'pcard-pv-auto' })
   expect(await texts(ui)).toContain('確認：把 甲 的權限從 手動 換成 自動')
@@ -250,19 +254,22 @@ test('0.64.1 auto allow: toggle asks first → /auto-allow; banner, ⚡ on the n
   await ui.unmount()
 })
 
-test('0.65.0 agy: Gemini App plate gets ・App, agy running automatically gets ⚡ and its own banner line (no off button); its card explains and has no office auto-allow toggle; "turn all off" says agy is not affected', async ($, on) => {
+test('0.65.0 agy: Gemini App plate gets ・App, agy running automatically gets ⚡ (0.66.1: no banner; the note is the first line under the card\'s ⚙ settings header, no off button); its card has no office auto-allow toggle; "turn all off" says agy is not affected', async ($, on) => {
   const s = fakeServer(on, { extra: { autoAllow: { all: false, ids: ['s-1'] }, autoChanges: [] } })
   s.state.people.push({ id: 'agy-7f3a', plate: 'g7f3', name: 'g7f3', title: 'Gemini App', kind: 'agy', host: 'agy', surface: 'app', agyAuto: true, agyOld: true, agyPyGone: true, mode: 'idle', modeText: '閒著', role: 'staff', seat: 'o3', caps: { interrupt: false } })
   let ui = await mountReady($, s)
   const t = await texts(ui)
   expect(t).toContain('⚡ 自動允許中：甲') // 辦公室的自動允許：照舊一行
-  expect(t).toContain('⚡ agy：本身自動：g7f3') // agy 的：另一行
+  expect(t).not.toContain('本身自動：') // 0.66.1：不放橫幅（使用者 11/29）
+  expect(t).not.toContain(AGY_AUTO_NOTE)
   expect(t).not.toContain('自動允許中：甲、g7f3')
   expect(String((await ui.find({ type: 'Svg' }))!.props.source)).toContain('⚡g7f3・App')
   await ui.press({ key: 'person-agy-7f3a' })
   const c = await texts(ui)
   expect(c).toContain('在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到')
-  expect(c).toContain('這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按')
+  // 0.66.1：說明在「⚙ 設定」標題下第一行，狀態卡上面的說明不再重複
+  expect(c.split('這位 agy 本身設定為自動執行').length).toBe(2)
+  expect(c).toContain(`⚙ 設定　模型與用量\n　模型與用量\n${AGY_AUTO_NOTE}`) // 標題下第一行
   expect(c).toContain('agy 外掛是舊版')
   expect(c).toContain('agy 外掛用的 Python 不見了') // 0.65.1：install 寫進外掛的 python 不在了
   expect(await ui.find({ key: 'pcard-auto' } as any)).toBeFalsy()
@@ -865,7 +872,7 @@ test('meeting removed: even if an old server still sends meeting on a table or a
 })
 
 // ---------- 重畫清單第 4 項：設定同一頁（電腦這版只重排權限、自動允許） ----------
-test('settings on one page (desktop): the card shows the same section titles as the phone, in order — ⚙ 設定, 智力與模式 above the permission Select, 自動允許 above the ⚡ toggle', async ($, on) => {
+test('settings on one page (desktop): the card shows the same section titles as the phone, in order — ⚙ 設定, 模型與用量 (智力與模式 before 0.66.1) above the permission Select, 自動允許 above the ⚡ toggle', async ($, on) => {
   const s = fakeServer(on, { extra: { perms: [{ v: 'auto', name: '自動' }, { v: 'default', name: '手動' }], codexPerms: [], autoAllow: { all: false, ids: [] }, autoChanges: [] } })
   s.state.people[0].can = { perm: true }; s.state.people[0].perm = 'default'
   const ui = await mountReady($, s)
@@ -873,8 +880,11 @@ test('settings on one page (desktop): the card shows the same section titles as 
   const t = await texts(ui)
   const at = (x: string) => t.indexOf(x)
   expect(at('⚙ 設定')).toBeGreaterThan(-1)
-  expect(at('⚙ 設定')).toBeLessThan(at('智力與模式'))
-  expect(at('智力與模式')).toBeLessThan(at('自動允許（電腦版才有'))
+  expect(at('⚙ 設定')).toBeLessThan(at('模型與用量'))
+  expect(at('模型與用量')).toBeLessThan(at('自動允許（電腦版才有'))
+  expect(t).not.toContain('智力與模式')
+  expect(await ui.find({ key: 'pcard-cfgsum' } as any)).toBeTruthy()
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   expect(await ui.find({ key: 'pcard-pv-auto' } as any)).toBeTruthy()
   expect(await ui.find({ key: 'pcard-auto' } as any)).toBeTruthy()
   for (const x of ['整理記憶', '清空重來', '解雇']) expect(t).not.toContain(x) // 這版不補功能（顧問裁示 1）
@@ -890,6 +900,11 @@ test('settings three columns (user sketch 11/27, desktop card): 模型｜投入�
   Object.assign(s.state.people[0], { can: { perm: true }, perm: 'plan', model: 'Opus 5.5', effort: 'high' })
   const ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  // 0.66.1：收著時只有一顆按鈕寫目前設定（使用者例：「Opus 5.5・高・手動 ▾」），沒有三欄
+  expect(await labels(ui)).toContain('Opus 5.5・高・規劃 ▾')
+  expect(await ui.find({ key: 'pcard-c3m-b' } as any)).toBeFalsy()
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
+  expect(await labels(ui)).toContain('Opus 5.5・高・規劃 ▴')
   const t = await texts(ui)
   const order = (xs: string[]) => xs.map(x => t.indexOf(x))
   const inc = (a: number[]) => a.every((v, i) => v > -1 && (i === 0 || v > a[i - 1]))
@@ -902,6 +917,21 @@ test('settings three columns (user sketch 11/27, desktop card): 模型｜投入�
   expect(t).toContain('這位現在不能從電腦換')
   expect((await labels(ui)).filter((l: string) => ['自動', '接受編輯', '✓ 規劃', '手動'].includes(l))).toEqual(['自動', '接受編輯', '✓ 規劃', '手動'])
   for (const v of ['fable', 'opus', 'high']) expect((await ui.findAll({ type: 'Button' } as any)).some((b: any) => String(b.key ?? '').includes(v))).toBe(false) // 模型、投入不是按鈕
+  await ui.unmount()
+})
+
+test('0.66.1 (tester point 1): closing the card folds 模型與用量 again — reopening the same person shows only the button, not the three columns', async ($, on) => {
+  const s = fakeServer(on, { extra: { perms: [{ v: 'auto', name: '自動' }, { v: 'default', name: '手動' }], codexPerms: [] } })
+  s.state.people[0].can = { perm: true }; s.state.people[0].perm = 'default'
+  const ui = await mountReady($, s)
+  await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' })
+  expect(await ui.find({ key: 'pcard-pv-auto' } as any)).toBeTruthy()
+  await ui.press({ key: 'pcard-close' })
+  await ui.press({ key: 'person-s-1' })
+  expect(await ui.find({ key: 'pcard-cfgsum' } as any)).toBeTruthy()
+  expect(await ui.find({ key: 'pcard-pv-auto' } as any)).toBeFalsy()
+  expect(await labels(ui)).toContain('手動 ▾')
   await ui.unmount()
 })
 
@@ -923,6 +953,7 @@ test('pc-model-effort: a Claude who can switch has model and effort buttons; Fab
   const s = cfgServer(on)
   const ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   expect(await texts(ui)).not.toContain('請到手機換')
   expect(await ui.find({ key: 'pcard-mv-opus' } as any)).toBeFalsy() // 目前的那個不是按鈕
   await ui.press({ key: 'pcard-mv-fable' })
@@ -934,6 +965,8 @@ test('pc-model-effort: a Claude who can switch has model and effort buttons; Fab
   await s.clock.advance(10)
   expect(lastPost(s, '/model')).toEqual({ id: 's-1', model: 'fable' })
   expect([...s.calls].reverse().find(c => c.url.endsWith('/model'))!.key).toBe(KEY)
+  expect(await ui.find({ key: 'pcard-ev-max' } as any)).toBeFalsy() // 0.66.1：伺服器回了就收起選單
+  await ui.press({ key: 'pcard-cfgsum' })
   await ui.press({ key: 'pcard-ev-max' })
   expect(await texts(ui)).toContain('確認：把 甲 的投入程度從 高 換成 最高')
   expect(await texts(ui)).not.toContain('⚠ 最貴')
@@ -950,6 +983,7 @@ test('pc-model-effort: while one is being confirmed every button in the three co
   const s = cfgServer(on, { hang: ['/model'] })
   let ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   await ui.press({ key: 'pcard-mv-sonnet' })
   await ui.press({ key: 'pcard-confirm-ok' })
   await s.clock.advance(10); await ui.unmount(); ui = await $.ui.mount(DESK)
@@ -963,6 +997,7 @@ test('pc-model-effort: while one is being confirmed every button in the three co
   expect(t).not.toContain('確認中…')
   expect(t).toContain('沒有回應，請看狀態再試')
   expect(s.toasts).toContain('沒有回應，請看狀態再試')
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：逾時也收起，再按一次展開
   expect(await ui.find({ key: 'pcard-mv-sonnet' } as any)).toBeTruthy()
   await ui.unmount()
 })
@@ -971,6 +1006,7 @@ test('pc-model-effort: the confirm card is only on screen — if the server says
   const s = cfgServer(on)
   let ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   await ui.press({ key: 'pcard-mv-haiku' })
   Object.assign(s.state.people[0], { can: { model: false, effort: true, perm: true }, why: { model: '要先 /reload-plugins' } })
   ui = await refreshCard($, s, ui)
@@ -980,7 +1016,7 @@ test('pc-model-effort: the confirm card is only on screen — if the server says
   await ui.press({ key: 'pcard-ev-low' })
   Object.assign(s.state.people[0], { effortSwitching: 'max' })
   ui = await refreshCard($, s, ui)
-  expect(await texts(ui)).toContain('投入程度切換中 → 最高')
+  expect((await labels(ui)).some((l: string) => l.startsWith('投入程度切換中 → 最高'))).toBe(true) // 0.66.1：切換中寫在那顆按鈕上
   await ui.press({ key: 'pcard-confirm-ok' })
   expect(lastPost(s, '/effort')).toBeUndefined()
   expect(await texts(ui)).toContain('還在切換中，等切好再試')
@@ -992,6 +1028,7 @@ test('pc-model-effort: who cannot switch is greyed with the server reason — ag
   Object.assign(s.state.people[0], { kind: 'agy', can: { model: false, effort: false, perm: false, key: false, fire: false }, why: { model: 'agy 的智力要在 agy 裡換', effort: 'agy 不能從手機換' } })
   let ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   let t = await texts(ui)
   expect(t).toContain('agy 的智力要在 agy 裡換')
   expect(t).toContain('agy 不能從手機換')
@@ -1028,6 +1065,7 @@ test('pc-model-effort: a 404 from an older server says 這個功能還不能用 
   const s = cfgServer(on, { statusOf: { '/model': 404 } })
   let ui = await mountReady($, s)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   await ui.press({ key: 'pcard-mv-sonnet' })
   await ui.press({ key: 'pcard-confirm-ok' })
   await s.clock.advance(10); await ui.unmount(); ui = await $.ui.mount(DESK)
@@ -1049,6 +1087,7 @@ test('pc-model-effort: only one thing waits for 確定 — a model confirm clear
   expect((await labels(tp)).some((l: string) => l.startsWith('再按一次確定刪除'))).toBe(true)
   await ui.unmount(); ui = await $.ui.mount(DESK)
   await ui.press({ key: 'person-s-1' })
+  await ui.press({ key: 'pcard-cfgsum' }) // 0.66.1：模型與用量平常收成一顆按鈕
   await ui.press({ key: 'pcard-mv-sonnet' })
   expect(await texts(ui)).toContain('確認：把 甲 的模型從 Opus 5.5 換成 Sonnet 5.5')
   await tp.unmount(); tp = await $.ui.mount(TABLE)

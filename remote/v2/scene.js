@@ -1946,7 +1946,16 @@
   document.body.appendChild(hr)
   const MODE_HR = { typing: ['工作中', 'work'], thinking: ['工作中', 'work'], reading: ['工作中', 'work'], idle: ['閒置', 'idle'], done: ['剛做完', 'done'], blocked: ['卡住了', 'err'], waiting: ['等你回覆', 'wait'] }
   const minsAgo = t => { if (!t) return ''; const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 60 ? `${m} 分鐘` : `${Math.round(m / 60)} 小時` }
-  const avatar = p => `<span class="hr-av" style="background-image:url('${src('face_' + faceOf(p))}')"></span>`
+  // 0.66.2 人事室頭像換成 11/27 的 Q 版小圖 chibi_<角色>_24／32／48（使用者 11/29「人事室畫小圖」；關係圖、同桌名單、等你回覆小窗照舊 face_）。
+  // 依顯示尺寸挑：人事室頭像最大顯示 44px（第一層），乘上螢幕倍率後挑夠大的最小一張（3 倍螢幕要 132 → 144，測試員 0.66.2）；都不夠就用有的最大一張。
+  // 一張 chibi 都沒有（四種角色以外）退回 face_
+  const HR_AV_PX = 44, CHIBI_PX = [24, 32, 48, 144]
+  const chibiSrc = sp => {
+    const need = HR_AV_PX * (window.devicePixelRatio || 1), have = CHIBI_PX.filter(n => AV[`chibi_${sp}_${n}`])
+    if (!have.length) return src('face_' + sp)
+    return src(`chibi_${sp}_${have.find(n => n >= need) || have[have.length - 1]}`)
+  }
+  const avatar = p => `<span class="hr-av" style="background-image:url('${chibiSrc(faceOf(p))}')"></span>`
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0)
   const star = p => p.role === 'manager' ? '<i class="hr-star">★</i>' : ''
   const waitRow = p => `<button class="hr-row" data-id="${esc(p.id)}" data-act="chat">${avatar(p)}<span class="hr-txt"><b>${star(p)}${esc(p.plate)}</b><small><em class="hr-chip wait">${p.approval ? '等你核准' : '等你回覆'}</em>・${minsAgo(p.since)}${p.title ? `<span class="hr-wt">・${esc(p.title)}</span>` : ''}</small></span><span class="hr-go" aria-hidden="true">›</span></button>`

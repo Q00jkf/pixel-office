@@ -132,7 +132,7 @@ export const fresh = (s: PanelState | undefined, now: number) => !!s && now - s.
 // ---------- 狀態卡 ----------
 
 export const REPLY_MAX = 600 // 顧問條件 5：真面板量了超過再降到 300
-/** agy 狀態卡的說明（0.65.0）：Gemini App、本身自動、外掛舊版 */
+/** agy 狀態卡的說明（0.65.0）：Gemini App、外掛舊版（0.66.1：本身自動改放設定段最上面，見 AGY_AUTO_NOTE） */
 /** 0.65.6：電腦（本機金鑰）招的、招聘時和現在都是自動模式（伺服器算好 autoByPC；agy 伺服器一律不給）。名牌不加記號，只在狀態卡寫一行 */
 export const PC_AUTO_NOTE = '電腦招的・自動模式'
 export function pcNotes(p: StatePerson): string[] {
@@ -142,7 +142,6 @@ export function agyNotes(p: StatePerson): string[] {
   if (p.kind !== 'agy') return []
   return [
     p.surface === 'app' ? '在 Gemini App 裡，不能打斷或解雇；傳話會在下一輪收到' : '',
-    p.agyAuto ? '這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按' : '',
     p.agyOld ? 'agy 外掛是舊版：請在電腦上重跑一次 python3 …/agy/agy_office.py install' : '',
     p.agyPyGone ? AGY_PY_GONE : '',
   ].filter(Boolean)
@@ -216,12 +215,13 @@ export function autoBanner(s: PanelState | undefined): string | undefined {
   return `⚡ 自動允許中：${names.slice(0, 6).join('、')}${names.length > 6 ? ` 等 ${names.length} 位` : ''}`
 }
 /**
- * 「agy：本身自動」那段橫幅（0.65.0，顧問 ③）：跟辦公室的「自動允許中」分開一行、不放關閉鈕；已經在辦公室自動允許名單上的不重複列
+ * agy 本身設定為自動執行（全機 permissionPreset）的說明：0.66.1 起不放橫幅（使用者 11/29「標示在agy的設定的最上面就好」），
+ * 放在那位 agy 狀態卡「⚙ 設定」標題下第一行（手機是設定頁最上面）；不放關閉鈕，辦公室改不了
  */
-export function agyAutoBanner(s: PanelState | undefined): string | undefined {
-  const names = (s?.people ?? []).filter(p => p.kind === 'agy' && p.agyAuto && !autoOnFor(s, p.id)).map(p => p.plate)
-  if (!names.length) return undefined
-  return `⚡ agy：本身自動：${names.slice(0, 6).join('、')}${names.length > 6 ? ` 等 ${names.length} 位` : ''}`
+export const AGY_AUTO_NOTE = '⚡ 這位 agy 本身設定為自動執行：大部分動作不會停下來問；有詢問時辦公室看不到也按不到，要到 agy 視窗按。'
+/** 有沒有 agy 本身自動、又不在辦公室自動允許名單上的（「全部關閉」後的 toast 要不要補一句 AGY_OFF_NOTE） */
+export function agyAutoAny(s: PanelState | undefined): boolean {
+  return (s?.people ?? []).some(p => p.kind === 'agy' && p.agyAuto && !autoOnFor(s, p.id))
 }
 export const AGY_OFF_NOTE = '已關閉辦公室的自動允許。agy 的自動執行不受這顆按鈕影響，要改請到 agy 設定。'
 /** 設定變更的一句（toast 和橫幅用）：誰被開／關、來源（面板、手機 email、金鑰 exe／parent）；Bash 改的也看得到 */

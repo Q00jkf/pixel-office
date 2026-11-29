@@ -310,13 +310,13 @@ html body .ico.pencil { background-image: url(/v2/assets/ui_icon_pencil.png); }
 /* 區塊小標＋上方細線（F1、F4） */
 html body #menu h3.sec.line, html body #card #c2 h3.sec.line { display: flex; align-items: center; margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid #d8c3a2; }
 html body #menu h3.sec.line small, html body #card #c2 h3.sec.line small { margin-left: 4px; color: var(--m-sub); font-size: 13px; }
-/* 設定一頁（重畫清單第 4 項）：四段大標（智力與模式、對話、人事、危險），段裡的小標用 h4；第一段不加上框線；危險段標題紅字 */
+/* 設定一頁（重畫清單第 4 項）：四段大標（模型與用量、對話、人事、危險），段裡的小標用 h4；第一段不加上框線；危險段標題紅字 */
 html body #card #c2 h3.setsec { font-size: 16px; }
 html body #card #c2 h3.setsec[data-sec="0"] { margin-top: 0; margin-bottom: 4px; padding-top: 0; border-top: 0; }
 html body #card #c2 h3.setsec[data-sec="3"] { color: var(--m-red, #b13e53); }
 html body #card #c2 h4.sub { margin: 10px 0 6px; color: var(--m-sub); font-size: 13px; font-weight: 600; }
 html body #card #c2 h4.sub small { margin-left: 4px; font-weight: 400; }
-/* 智力與模式三欄（使用者 11/27 手繪＋回饋）：模型欄最寬、投入最窄；三欄上下緣對齊（格數不同就平均拉高每格） */
+/* 模型與用量三欄（0.66.1 起在彈出選單裡）（使用者 11/27 手繪＋回饋）：模型欄最寬、投入最窄；三欄上下緣對齊（格數不同就平均拉高每格） */
 html body #card #c2 .cfg3 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.78fr) minmax(0, 1.05fr); column-gap: 6px; row-gap: 0; align-items: stretch; }
 html body #card #c2 .c3col { display: flex; flex-direction: column; gap: 3px; min-width: 0; } /* 使用者 11/27「三欄可以再扁」：間距縮小 */
 html body #card #c2 .c3col h4.sub { flex: none; margin: 0; line-height: 1.3; text-align: center; white-space: nowrap; }
@@ -327,6 +327,14 @@ html body #card #c2 .c3cell.on { border-image-source: url(/v2/assets/ui_chip_on.
 html body #card #c2 .c3cell.on::after { content: '✓'; position: absolute; right: 1px; bottom: -2px; color: #3f7a6e; font-size: 12px; line-height: 1; }
 html body #card #c2 .c3cell[aria-disabled="true"] { opacity: .45; cursor: default; }
 html body #card #c2 .c3cell.pending { outline: 2px dashed var(--m-orange); outline-offset: -2px; opacity: 1; }
+/* 0.66.1「模型與用量」：平常一顆按鈕寫目前設定，按了在下面彈出三欄（蓋在後面的段落上，不推開版面） */
+html body #card #c2 .cfgdd { position: relative; margin: 0 0 8px; }
+html body #card #c2 .cfgsum { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 6px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 6px; background: none; text-align: left; font: inherit; font-size: 15px; color: var(--m-ink); cursor: pointer; }
+html body #card #c2 .cfgsum > span { flex: 1; min-width: 0; }
+html body #card #c2 .cfgsum > i { flex: none; font-style: normal; color: var(--m-sub); }
+html body #card #c2 .cfgsum.busy > span { color: var(--m-orange); }
+html body #card #c2 .cfgsum:active { translate: 0 1px; filter: brightness(.93); }
+html body #card #c2 .cfgpop { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 6; padding: 6px 6px 8px; border: 6px solid transparent; border-image: url(/v2/assets/ui_card.png) 12 fill / 6px; box-shadow: 0 6px 16px rgba(60, 30, 10, .35); }
 html body #card #c2 small.c3busy { display: block; margin-top: 4px; color: var(--m-orange); font-size: 12px; }
 html body #card #c2 .c3warn { position: absolute; top: -3px; right: 1px; color: #c0392b; font-size: 12px; font-style: normal; line-height: 1; }
 /* 模型格固定兩欄：左名字、右程度標籤；分隔線與標籤每格同一個位置（標籤欄固定 3.4em） */
@@ -610,14 +618,14 @@ html body #v2away .awcard small { white-space: nowrap; color: #6b707a; }
 /* 角色主視覺（0.63.46）：員工卡標題列左邊的 Q 版小人（右邊是關閉鈕，名牌置中，左側本來空著）；招聘表單「誰來做」下面的大站姿 */
 html body #card .tbar .kvchibi { position: absolute; left: 15px; bottom: 2px; height: 50px; width: auto; max-width: 48px; object-fit: contain; object-position: bottom; pointer-events: none; }
 html body #card .tbar .kvchibi[hidden] { display: none; }
-html body #menu .v2hkv { display: flex; justify-content: center; margin: 6px 0 2px; }
+html body #menu .v2hkv { display: flex; justify-content: center; align-items: flex-start; height: min(32vh, 220px); overflow: hidden; margin: 6px 0 2px; -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
 html body #menu .v2hkv[hidden] { display: none; }
-html body #menu .v2hkv img { display: block; height: min(32vh, 220px); max-width: 100%; object-fit: contain; object-position: bottom; -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); } /* 站姿原稿下緣是硬切（下身截掉）：底部 28% 淡出 */
+html body #menu .v2hkv img { display: block; flex: none; height: 200%; width: auto; max-width: none; } /* 0.66.2：站姿換成全身（11/27 重畫，563×660、上下各留 20px 透明）。使用者 11/29「只顯示一半就好，像上面的範圍一樣」：框高照舊，圖放大成框高兩倍、對齊上緣，只露出上半段（頭頂到大腿上段）；框的底部 28% 淡出照 0.63.46 */
 /* 320 寬（測試員 KV-2）：Codex 10 字名＋徽章時名牌左緣壓到 Q 版小人 → 有小人時標題列左右各留 70px（小人 15～63px、關閉鈕右側 15～56px），名牌在中間縮、照舊省略號 */
 html body #card .tbar.kvon { padding: 0 70px; }
 html body #card .tbar.kvon h2 { max-width: 100%; }
 /* 窄螢幕的招聘站姿縮小，表單下面的欄位早點看得到 */
-@media (max-width: 360px) { html body #menu .v2hkv img { height: min(24vh, 140px); } }
+@media (max-width: 360px) { html body #menu .v2hkv { height: min(24vh, 140px); } } /* 0.66.2：窄螢幕改框高，圖照樣是框高兩倍 */
 
 /* ==========================================================================
    完整對話當第一層（11-26 定案 A＋B＋D）：點人物直接進來
