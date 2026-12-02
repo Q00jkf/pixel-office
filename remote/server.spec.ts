@@ -645,7 +645,9 @@ test('0.63.4 替他按：只送卡片上的選項；畫面換了不送；送完�
   const { _stuck, pressStuck, stuckOptions } = await import('./hr')
   let screen = CODEX_HOOKS
   const sent: string[] = []
-  const io = { capture: () => screen, send: (_: string, k: string) => { sent.push(k); if (k === 'Enter') screen = '› 到了\n  gpt-5.5 default'; return true }, sleep: async () => {} }
+  // 假的 Codex 畫面：Down 把游標往下移一項（0.66.4 起 pressStuck 移完游標會重抓畫面，確認停在要選的那項才按 Enter）
+  const down = (x: string) => x.replace('› 1. Review\n  2.', '  1. Review\n› 2.')
+  const io = { capture: () => screen, send: (_: string, k: string) => { sent.push(k); if (k === 'Down') screen = down(screen); if (k === 'Enter') screen = '› 到了\n  gpt-5.5 default'; return true }, sleep: async () => {} }
   const put = () => _stuck.set('po-cxp-t1', { id: 'st1', name: '甲', session: 'po-cxp-t1', title: 'Hooks need review（Codex 要你確認外掛的 hook）', at: 0, options: stuckOptions(CODEX_HOOKS).map(o => ({ id: o.id, label: o.label })) })
   put()
   expect((await pressStuck('nope', 'n2', io)).ok).toBe(false)
@@ -1633,6 +1635,12 @@ test('0.63.60 N-1: configDirs in remote.json may start with ~; it is expanded to
   process.env.PO_CONFIG = name
   try {
     expect(config().configDirs).toEqual([join(homedir(), '.claude'), '/x/.claude-work'])
+    // 0.66.5：hireRemoteControl 只有寫 true 才算；沒寫、寫字串或 1 都是不加
+    expect(config().hireRemoteControl).toBeUndefined()
+    for (const [v, want] of [[true, true], ['true', undefined], [1, undefined], [false, undefined]] as const) {
+      writeFileSync(join(base, name), JSON.stringify({ hireRemoteControl: v }))
+      expect(config().hireRemoteControl).toBe(want)
+    }
   } finally {
     if (was === undefined) delete process.env.PO_CONFIG; else process.env.PO_CONFIG = was
     rmSync(join(base, name), { force: true })
@@ -1829,5 +1837,35 @@ test('0.66.0 gate condition 3: a full browser login leaves the one-time token, t
     process.stdout.write = so as any; process.stderr.write = se as any
     _setGatePatch(GATE)
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('0.67.0 office_ask: the roster carries the card and asking (他在問你 when idle, not while typing); /command with ask records 你回了 and stops counting him as waiting', async () => {
+  const { handle, roster, _setConfigPatch } = await import('./server')
+  const H = join(homedir(), '.claude')
+  const office = join(H, 'pixel-office', 'sessions'), cli = join(H, 'sessions'), asks = join(H, 'pixel-office', 'asks'), cmds = join(H, 'pixel-office', 'commands')
+  mkdirSync(office, { recursive: true }); mkdirSync(cli, { recursive: true }); mkdirSync(asks, { recursive: true })
+  const pid = process.pid, id = `ask-${pid}`, now = Date.now()
+  const st = join(office, `${id}.json`), ps = join(cli, `${pid}.json`), af = join(asks, `${id}.json`), cmd = join(cmds, `${id}.json`)
+  const status = (mode: string) => writeFileSync(st, JSON.stringify({ instance: 'i', id, name: '問問', role: '員工', addr: `/tmp/cc-socks/${pid}.sock`, mode, updatedAt: Date.now(), since: now, ver: 'x' }))
+  status('idle')
+  writeFileSync(ps, JSON.stringify({ sessionId: 'sid-ask', cwd: '/x/w', entrypoint: 'sdk-cli' }))
+  writeFileSync(af, JSON.stringify({ askId: 'k9', summary: '摘要', question: '要改回嗎？', options: ['改回', '不要'], at: now - 1000 }))
+  const post = (p: string, b: object) => handle(new Request(`http://127.0.0.1${p}`, { method: 'POST', headers: { 'x-po-key': TK, 'content-type': 'application/json' }, body: JSON.stringify(b) })).then(r => r.json() as any)
+  const me = () => roster().people.find((p: any) => p.id === id) as any
+  try {
+    _setConfigPatch({ configDirs: [H] })
+    expect(me()).toMatchObject({ asking: true, modeText: '在問你', ask: { askId: 'k9', question: '要改回嗎？', options: ['改回', '不要'] } })
+    status('typing') // 叫完 office_ask 還在做事：卡留著，但不算等你
+    expect(me().asking).toBeUndefined()
+    expect(me().modeText).toBe('正在寫')
+    status('idle')
+    expect((await post('/command', { id, text: '回覆你的問題「要改回嗎？」：不要', ask: 'k9', label: '不要' })).ok).toBe(true)
+    expect(me().ask.answered.text).toBe('不要')
+    expect(me().asking).toBeUndefined()
+    expect(me().modeText).toBe('閒著')
+  } finally {
+    _setConfigPatch({})
+    for (const f of [st, ps, af, cmd]) rmSync(f, { force: true })
   }
 })

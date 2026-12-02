@@ -33,6 +33,8 @@
   const SPZH = { claude: 'Claude', deepseek: 'DeepSeek', chatgpt: 'ChatGPT', gemini: 'Gemini' }
   const SCREEN = { idle: '#6fb7e0', typing: '#8fe4ff', thinking: '#a9b6ff', reading: '#b5e8c8', waiting: '#ffb35c', blocked: '#ff7a7a', done: '#9be59b' }
   const ICON = { waiting: 'hand', thinking: 'think', reading: 'book', done: 'done', blocked: 'error' }
+  // 0.67.0：「等你」＝卡在允許、開著選擇框（mode＝waiting），或有 office_ask 問題卡還沒回（伺服器的 asking）：舉手、外圈、名牌黃底都照這個
+  const waits = p => p.mode === 'waiting' || !!p.asking
   // 協作桌人數選項（0.65.2）：伺服器的 tableSizes（V2_TABLES 讀出來的、只留 4、8）；舊伺服器沒有這個欄位才用 4／8
   const SIZES0 = [4, 8] // 協作桌只能 4 或 8 人（使用者 11/28）
   const sizesNow = () => (st && Array.isArray(st.tableSizes) && st.tableSizes.length && st.tableSizes.every(n => Number.isInteger(n) && n > 0) ? st.tableSizes : SIZES0)
@@ -885,9 +887,9 @@
     }
     for (const m of movers(now, 'top', null)) { drawFull(faceOf(m.p), m.q, tick); occludeWalker(m, seats, now, slow) }
     for (const [k, p] of seats) {
-      const ic = ICON[p.mode]; if (!ic || !img['icon_' + ic]) continue
+      const ic = ICON[waits(p) ? 'waiting' : p.mode]; if (!ic || !img['icon_' + ic]) continue
       const s = geo.get(k); if (!s) continue
-      const sz = p.mode === 'waiting' ? 10 : 7.5, lift = p.mode === 'waiting' && slow % 2 ? 0.8 : 0
+      const sz = waits(p) ? 10 : 7.5, lift = waits(p) && slow % 2 ? 0.8 : 0
       const tr = trips.get(p.id), q = tr && hasFull(faceOf(p)) ? motion.pose(tr, now) : null
       if (q && (q.pose !== 'sit' || q.phase)) { g.drawImage(img['icon_' + ic], q.x + 5, q.y - (q.pose === 'sit' ? SIT_H : STAND_H) - lift, sz, sz); continue }
       g.drawImage(img['icon_' + ic], s.cx + 5, (s.far ? s.top : s.top - 4) - lift, sz, sz)
@@ -922,7 +924,7 @@
       w.el.style.fontSize = Math.max(9, Math.min(13, 4.6 * scale)).toFixed(1) + 'px'
       w.hit.setAttribute('aria-label', `${p.plate}（走路中）`)
       Object.assign(w.hit.style, { left: px(q.x - 9), top: px(q.y - STAND_H), width: px(18), height: px(STAND_H) })
-      w.ring.style.display = p.mode === 'waiting' ? '' : 'none'
+      w.ring.style.display = waits(p) ? '' : 'none'
       Object.assign(w.ring.style, { left: px(q.x + 10), top: px(q.y - STAND_H + 5), width: px(15), height: px(15) })
       for (const e of ov.querySelectorAll(`[data-seat="${p.seat}"]:not(.walking)`)) e.style.visibility = 'hidden'
       for (const e of ov.querySelectorAll(`.ring:not(.walking)`)) if (e.dataset.id === p.id) e.style.visibility = 'hidden'
@@ -987,9 +989,9 @@
       html += `<button class="seat${p ? '' : ' empty'}" data-seat="${k}" aria-label="${esc(label)}" title="${esc(label)}" style="left:${px(s.cx - 14)};top:${px(s.top)};width:${px(28)};height:${px(s.bottom - s.top)}"></button>`
       if (!p) continue
       const ty = s.far ? s.top - 6.5 - bossLift(s, p) : s.gp.y + s.H + 0.5
-      const cls = p.mode === 'waiting' ? ' wait' : p.mode === 'blocked' ? ' err' : ''
+      const cls = waits(p) ? ' wait' : p.mode === 'blocked' ? ' err' : ''
       html += `<span class="tag${p.role === 'manager' ? ' boss' : ''}${cls}" data-seat="${k}" role="button" tabindex="0" aria-label="${esc(p.plate)} 的狀態卡" title="狀態卡：${esc(p.plate)}${inApp(p) ? '（在 App 裡）' : ''}" style="left:${px(s.cx)};top:${px(ty)};max-width:${px(36)};font-size:${fs}">${esc(p.plate)}</span>` + (inApp(p) ? `<span class="tapp${s.far ? '' : ' up'}" style="left:${px(s.cx)};top:${px(ty)};font-size:${fs}">在 App 裡</span>` : '')
-      if (p.mode === 'waiting') html += `<span class="ring" data-id="${esc(p.id)}" style="left:${px(s.cx + 10)};top:${px((s.far ? s.top : s.top - 4) + 5)};width:${px(15)};height:${px(15)}"></span>`
+      if (waits(p)) html += `<span class="ring" data-id="${esc(p.id)}" style="left:${px(s.cx + 10)};top:${px((s.far ? s.top : s.top - 4) + 5)};width:${px(15)};height:${px(15)}"></span>`
     }
     const ghostSeats = new Set()
     for (const a of [...awayList()].sort((x, y) => (y.at || 0) - (x.at || 0))) { // 同一空位多筆：只畫最新那筆（審查 17）
@@ -1456,7 +1458,7 @@
     }))
   }
   // ---------- 關係（設計 windows-hire 5.）：底部「辦公室｜關係」兩個分頁；關係＝用狀態裡的 role、team、agent 畫樹（主管 → 部門主管 → 員工），不加新資料 ----------
-  // 點節點＝開那人的狀態卡（跟點辦公室裡的人一樣），長按空白或按「開專案」＝開專案。畫法參考團隊視窗的關係圖，不共用程式（那邊是滑鼠、這邊是觸控）
+  // 點節點＝開那人的狀態卡（跟點辦公室裡的人一樣）。0.67.4 拿掉這頁的「開專案」鈕和長按空白開專案（人事室首頁、桌子選單的開專案照舊，本地 AI 用 office_project）。畫法參考團隊視窗的關係圖，不共用程式（那邊是滑鼠、這邊是觸控）
   const bareAgent = a => String(a || '').split(' [')[0]
   /** people → { roots, kids }：team＝某位在線主管的 agent 就掛在他底下；同名主管有幾位時挑坐同一張協作桌的，沒有才掛第一位；找不到主管或成環的當根 */
   const tableOfSeat = s => (/^t(\d+)\./.exec(s || '') || [])[1]
@@ -1479,56 +1481,66 @@
     return { roots: roots.sort(order), kids }
   }
   const REL_DOT = { typing: 'work', thinking: 'work', reading: 'work', done: 'done', blocked: 'err', waiting: 'wait' }
-  const relNode = (p, kids, depth) => {
-    const k = kids.get(p.id) || []
-    return `<li><button class="rnode${p.role === 'manager' ? ' boss' : ''}" data-id="${esc(p.id)}"><span class="rav" style="background-image:url('${src('face_' + faceOf(p))}')"></span>` +
-      `<span class="rtxt"><b>${p.role === 'manager' ? '<i class="rstar">★</i>' : ''}${esc(p.plate)}${p.kind === 'codex' ? ' <i class="rtag">Codex</i>' : ''}</b>` +
-      `<small><em class="rdot ${REL_DOT[p.mode] || 'idle'}"></em>${esc(ZH[p.mode] || p.mode || '')}${p.title && p.title !== p.plate ? '・' + esc(p.title) : ''}${k.length ? `・${k.length} 人` : ''}</small></span></button>` +
-      (k.length && depth < 8 ? `<ul>${k.map(c => relNode(c, kids, depth + 1)).join('')}</ul>` : '') + '</li>'
+  // 0.67.3 收合（人多時每位主管底下的人可以收起來）：底下有人的那列右邊一顆 ▶／▼；預設收起，展開的記在本機（po-rel-open，存的是展開的 id）；
+  // 收著時那列寫底下（含更下層）的人數和狀況，有人等你、卡在允許、卡住就標橘色，收著也看得到
+  const REL_OPEN_KEY = 'po-rel-open', LOOSE = '__loose'
+  let relOpen = new Set()
+  try { relOpen = new Set(JSON.parse(localStorage.getItem(REL_OPEN_KEY) || '[]')) } catch {}
+  const saveRelOpen = () => { try { localStorage.setItem(REL_OPEN_KEY, JSON.stringify([...relOpen])) } catch {} }
+  const relBelow = (p, kids, out = [], seen = new Set([p.id])) => { for (const c of kids.get(p.id) || []) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); relBelow(c, kids, out, seen) } return out }
+  /** 一群人的狀況：幾人、幾位等你（在問你、等你回覆）、幾位卡在允許、幾位卡住；alert＝有任何一種 */
+  function relSum(list) {
+    const ask = list.filter(p => waits(p) && !p.approval).length, appr = list.filter(p => p.approval).length, bad = list.filter(p => p.mode === 'blocked').length
+    const t = [`${list.length} 人`, ask ? `${ask} 位等你` : '', appr ? `${appr} 位卡在允許` : '', bad ? `${bad} 位卡住` : ''].filter(Boolean).join('・')
+    return { t, alert: !!(ask || appr || bad) }
   }
-  const rel = document.createElement('div'); rel.id = 'relroom'; rel.setAttribute('role', 'region'); rel.setAttribute('aria-label', '關係')
-  rel.innerHTML = '<div class="rwrap"><div class="rhead"><b>關係</b><small>誰在誰底下；長按空白開專案</small><button class="mbtn" id="relproj">開專案</button></div><div id="reltree"></div></div>'
-  const tabs = document.createElement('nav'); tabs.id = 'v2tabs'; tabs.setAttribute('aria-label', '畫面')
-  tabs.innerHTML = '<button data-tab="office" class="on">辦公室</button><button data-tab="rel">關係</button>'
-  document.body.append(rel, tabs)
+  const relFold = (key, open, label, alert) => `<button class="rfold${alert && !open ? ' alert' : ''}" data-fold="${esc(key)}" aria-expanded="${open}" aria-label="${open ? '收起' : '展開'} ${esc(label)}">${open ? '▼' : '▶'}</button>` // ▸／▾ 在手機字型上太小，用實心三角
+  const relNode = (p, kids, depth) => {
+    const k = kids.get(p.id) || [], open = relOpen.has(p.id), sum = k.length && !open ? relSum(relBelow(p, kids)) : null
+    return `<li><div class="rrow"><button class="rnode${p.role === 'manager' ? ' boss' : ''}" data-id="${esc(p.id)}"><span class="rav" style="background-image:url('${src('face_' + faceOf(p))}')"></span>` +
+      `<span class="rtxt"><b>${p.role === 'manager' ? '<i class="rstar">★</i>' : ''}${esc(p.plate)}${p.kind === 'codex' ? ' <i class="rtag">Codex</i>' : ''}</b>` +
+      `<small><em class="rdot ${REL_DOT[p.mode] || 'idle'}"></em>${esc(ZH[p.mode] || p.mode || '')}${p.title && p.title !== p.plate ? '・' + esc(p.title) : ''}${k.length && open ? `・${k.length} 人` : ''}</small>` +
+      (sum ? `<small class="rsum${sum.alert ? ' alert' : ''}">${sum.alert ? '⚠ ' : ''}底下 ${esc(sum.t)}</small>` : '') + `</span></button>` +
+      (k.length ? relFold(p.id, open, `${p.plate} 底下的人`, sum && sum.alert) : '') + '</div>' +
+      (k.length && open && depth < 8 ? `<ul>${k.map(c => relNode(c, kids, depth + 1)).join('')}</ul>` : '') + '</li>'
+  }
+  // 0.67.2：關係圖改名「員工總覽」（員工頁併進來，入口放在人事室旁邊）：頂端「員工總覽」開、× 回辦公室
+  const rel = document.createElement('div'); rel.id = 'relroom'; rel.setAttribute('role', 'region'); rel.setAttribute('aria-label', '員工總覽')
+  rel.innerHTML = '<div class="rwrap"><div class="rhead"><b>員工總覽</b><small>誰在誰底下</small><button class="rclose" aria-label="回辦公室"></button></div><div id="reltree"></div></div>'
+  // 0.67.2：底部「辦公室｜關係」分頁列拿掉
+  document.body.append(rel)
   let relOn = false, relKey = ''
   function relRender() {
     if (!relOn || !st) return
-    const people = st.people || [], key = people.map(p => [p.id, p.plate, p.role, p.team, p.agent, p.mode, p.title].join('\u0001')).join('\u0002')
+    const people = st.people || [], key = people.map(p => [p.id, p.plate, p.role, p.team, p.agent, p.mode, p.title, p.approval, p.asking].join('\u0001')).join('\u0002') + '\u0003' + [...relOpen].join(',')
     if (key === relKey) return
     relKey = key
     const { roots, kids } = relTree(people)
     const top = roots.filter(p => p.role === 'manager' || kids.has(p.id)), loose = roots.filter(p => !top.includes(p))
     document.getElementById('reltree').innerHTML = !people.length ? '<div class="note">辦公室現在沒有人</div>'
       : (top.length ? `<ul class="rtree">${top.map(p => relNode(p, kids, 0)).join('')}</ul>` : '') +
-        (loose.length ? `<h3 class="rsec">沒掛主管</h3><ul class="rtree flat">${loose.map(p => relNode(p, kids, 0)).join('')}</ul>` : '')
+        (loose.length ? ((lo, ls) => `<div class="rsecrow"><h3 class="rsec">沒掛主管<small class="rsum${ls.alert && !lo ? ' alert' : ''}">${ls.alert && !lo ? '⚠ ' : ''}${esc(ls.t)}</small></h3>${relFold(LOOSE, lo, '沒掛主管的人', ls.alert)}</div>` +
+          (lo ? `<ul class="rtree flat">${loose.map(p => relNode(p, kids, 0)).join('')}</ul>` : ''))(relOpen.has(LOOSE), relSum(loose)) : '')
   }
   function setTab(t) {
     relOn = t === 'rel'; relKey = ''
     const hd = document.querySelector('header'); if (hd) rel.style.top = Math.round(hd.getBoundingClientRect().bottom) + 'px' // 標題列會折行，高度不固定
     rel.classList.toggle('on', relOn)
-    tabs.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-pressed', String(b.dataset.tab === t)) })
+    const rb = document.getElementById('staffbtn'); if (rb) { rb.classList.toggle('on', relOn); rb.setAttribute('aria-pressed', String(relOn)) }
     relRender()
   }
-  tabs.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab) })
+  document.getElementById('staffbtn').addEventListener('click', () => setTab(relOn ? 'office' : 'rel'))
+  rel.addEventListener('keydown', e => { if (e.key === 'Escape') setTab('office') })
   ready.then(() => PO().onState && PO().onState(() => relRender()))
-  let relPress = null
   rel.addEventListener('click', e => {
-    if (relPress && relPress.fired) { relPress = null; return }
-    if (e.target.closest('#relproj')) { openCardsV2('project'); return }
+    if (e.target.closest('.rclose')) { setTab('office'); return }
+    const fb = e.target.closest('[data-fold]')
+    if (fb) { const k = fb.dataset.fold; if (relOpen.has(k)) relOpen.delete(k); else relOpen.add(k); saveRelOpen(); relKey = ''; relRender(); return } // 收合／展開（0.67.3）
     const n = e.target.closest('.rnode'); if (!n) return
     const p = (st && st.people || []).find(x => x.id === n.dataset.id)
     if (!p) { toast('這位已經不在線'); return }
     if (PO().show) PO().show(p)
   })
-  // 長按空白（不是節點、不是按鈕）約 0.6 秒＝開專案
-  rel.addEventListener('pointerdown', e => {
-    if (e.target.closest('button')) return
-    const x = e.clientX, y = e.clientY
-    relPress = { x, y, fired: false, timer: setTimeout(() => { if (relPress) { relPress.fired = true; try { navigator.vibrate && navigator.vibrate(20) } catch {} openCardsV2('project') } }, 600) }
-  })
-  rel.addEventListener('pointermove', e => { if (relPress && !relPress.fired && Math.hypot(e.clientX - relPress.x, e.clientY - relPress.y) > 10) { clearTimeout(relPress.timer); relPress = null } })
-  ;['pointerup', 'pointercancel'].forEach(t => rel.addEventListener(t, () => { if (relPress && !relPress.fired) { clearTimeout(relPress.timer); relPress = null } }))
   window.PO_REL = { relTree } // 給測試
   ready.then(() => { if (window.PO) { window.PO.openHire = openHireV2; window.PO.openShift = openShiftV2; window.PO.openSummon = p => openCardsV2('member', p); window.PO.openProjects = () => openCardsV2('project') } })
   // 狀態一拿到就接（通知列不用等圖）；場景等第一批圖到了才畫（render 自己會擋），到了馬上畫一次
@@ -1536,8 +1548,9 @@
   ready.then(() => render()).finally(() => dispatchEvent(new Event('po:scene-ready'))) // 第一次畫好（或載入失敗）：收掉載入畫面
   // 給測試看的：版面、座位、走路路線（tests/ 用）
   window.PO_SCENE = { motion: Object.assign(motion, { layout: () => (L ? { ...L, GW, GH, OH, AISLE, SIDE, TOP, CROW, OROW, BOTTOM } : null), ready: () => !!(L && items.length), trips: () => [...trips.values()], mail: () => ({ planes: mail.planes.slice(), envs: mail.envs.slice() }), seats: () => (L ? allSeats() : []), seatXY }), frameLog: () => ({ work: frameLog.work.slice(), lights: frameLog.lights.slice(), frames: frameLog.frames.slice() }), canvasK: () => K }
+  window.PO_SCENE.setTab = setTab // 0.67.2：開人事室、員工總覽時先關掉關係頁
   // 人物動作（第 2 段）：每 140ms 一格（約每秒 7 格）；只在有人在動、頁面在前景時才重畫
-  setInterval(() => { if (document.hidden) return; frame++; if (st && layers && st.people.some(p => p.mode === 'typing' || p.mode === 'thinking' || p.mode === 'waiting' || p.mode === 'reading')) draw() }, 140)
+  setInterval(() => { if (document.hidden) return; frame++; if (st && layers && st.people.some(p => p.mode === 'typing' || p.mode === 'thinking' || waits(p) || p.mode === 'reading')) draw() }, 140)
   if (DEBUG) setInterval(() => { if (st && layers) draw() }, 120)
   // 走路、紙飛機每 100ms；點人物跳一下那 0.3 秒每 50ms
   let half = 0
@@ -1607,7 +1620,7 @@
     const t = ((st && st.tables) || []).find(x => x.id === id)
     if (!t) { toast('找不到這張桌子'); return }
     const ppl = (st && st.people) || [], members = (t.members || []).map(id => ppl.find(p => p.id === id)).filter(Boolean)
-    const waitN = members.filter(p => p.mode === 'waiting').length
+    const waitN = members.filter(waits).length
     // 設成一組（0.63.45）：桌上剛好一位主管才能按；沒主管的桌每位都能升主管（不限人數，主管 2026-11-25 裁示）
     // 分桌（0.65.15 顧問 D3）：不放設成一組、升主管；改放一行「整隊的事請到主桌」，點了開主桌
     const split = t.splitOf !== undefined
@@ -1763,8 +1776,9 @@
     const t = ((st && st.tables) || []).find(x => x.id === id)
     if (!t) { toast('找不到這張桌子'); return }
     const ppl = (st && st.people) || []
-    const at = (t.members || []).map(m => ppl.find(p => p.id === m)).filter(p => p && p.mode === 'waiting')
-    const asks = at.filter(p => !p.approval).sort((a, b) => (a.since || 0) - (b.since || 0))
+    const at = (t.members || []).map(m => ppl.find(p => p.id === m)).filter(p => p && waits(p))
+    const waitAt = p => (p.asking && p.ask ? p.ask.at : p.since || 0)
+    const asks = at.filter(p => !p.approval).sort((a, b) => waitAt(a) - waitAt(b))
     const perms = at.filter(p => p.approval)
     const done = waitDone.get(id) || new Set(); waitDone.set(id, done)
     renderWaitReply(t, asks, perms, done)
@@ -1773,13 +1787,16 @@
     const mins = since => since ? Math.max(0, Math.round((Date.now() - since) / 60e3)) : 0
     const open = asks.filter(p => !done.has(p.id)), closed = asks.filter(p => done.has(p.id))
     const card = (p, isDone) => {
-      const said = (p.reply && p.reply.text || '').trim(), lines = said.split('\n'), more = lines.length > 3
+      const qa = p.asking && p.ask && !p.ask.answered ? p.ask : null // 0.67.0 問題卡：問題＋按鈕取代「繼續」「照你建議的」，摘要放在最後說的話前面
+      const said = ((qa && qa.summary ? qa.summary + '\n' : '') + (p.reply && p.reply.text || '')).trim(), lines = said.split('\n'), more = lines.length > 3
       if (isDone) return `<div class="v2wcard done" data-id="${esc(p.id)}"><div class="v2wname"><span>${esc(p.plate)}</span><span class="v2wtag">已回</span></div></div>`
       return `<div class="v2wcard" data-id="${esc(p.id)}">` +
-        `<div class="v2wname"><span class="pav" style="background-image:url('${src('face_' + faceOf(p))}')"></span><span class="pt"><b>${esc(p.plate)}</b><small class="wait">等了 ${mins(p.since)} 分鐘</small></span></div>` +
+        `<div class="v2wname"><span class="pav" style="background-image:url('${src('face_' + faceOf(p))}')"></span><span class="pt"><b>${esc(p.plate)}</b><small class="wait">${qa ? '在問你・' : ''}等了 ${mins(qa ? qa.at : p.since)} 分鐘</small></span></div>` +
+        (qa ? `<div class="v2wq1">${esc(qa.question)}</div><div class="v2wbtns v2wask">${qa.options.map((o, i) => `<button class="mbtn${i ? '' : ' go'} v2wa" data-a="${i}">${esc(o)}</button>`).join('')}</div>` : '') +
         (said ? `<div class="v2wsaid${more ? ' more' : ''}">${esc(lines.slice(0, 3).join('\n'))}${more ? '<span class="v2wmore">展開</span>' : ''}</div><div class="v2wfull">${esc(said)}</div>` : '<div class="v2wsaid">（沒有最後的話）</div>') +
         (isDone ? '' : `<textarea class="v2wtext" rows="1" maxlength="3800" placeholder="輸入給這位的回覆…"></textarea>` +
-          `<div class="v2wbtns"><button class="mbtn go v2wsend">送出</button><button class="mbtn v2wq" data-q="繼續">繼續</button><button class="mbtn v2wq" data-q="照你建議的">照你建議的</button></div>`) +
+          (qa ? `<div class="v2wbtns"><button class="mbtn v2wsend">送出</button></div>`
+            : `<div class="v2wbtns"><button class="mbtn go v2wsend">送出</button><button class="mbtn v2wq" data-q="繼續">繼續</button><button class="mbtn v2wq" data-q="照你建議的">照你建議的</button></div>`)) +
         `</div>`
     }
     // 照參考圖 ref2-F4：全部回同一句 → 等待回覆 → 等待允許 → 已回覆 → 都回完了
@@ -1791,10 +1808,10 @@
       (closed.length ? `<h3 class="sec line"><i class="ico check"></i>已回覆</h3>` + closed.map(p => card(p, true)).join('') : '') +
       (asks.length && !open.length ? '<div class="v2wdone">這桌都回完了</div>' : ''))
     const body = document.getElementById('mbody')
-    const send = async (ids, text, btn) => {
+    const send = async (ids, text, btn, extra) => {
       if (!text.trim()) { toast('先寫要回的話'); return false }
       if (btn) btn.disabled = true
-      const r = await PO().post('/table-reply', { table: t.id, ids, text })
+      const r = await PO().post('/table-reply', { table: t.id, ids, text, ...extra })
       if (btn) btn.disabled = false
       toast(r.text || r.error || '沒有回應')
       if (!r.ok) return false
@@ -1807,6 +1824,8 @@
       if (s) s.addEventListener('click', () => { s.style.display = 'none'; c.querySelector('.v2wfull').style.display = 'block' })
       const go = c.querySelector('.v2wsend'); if (go) go.addEventListener('click', () => send([pid], c.querySelector('.v2wtext').value, go))
       c.querySelectorAll('.v2wq').forEach(q => q.addEventListener('click', () => send([pid], q.dataset.q, q)))
+      // 問題卡的按鈕：送按鈕上的字（前面帶問題），伺服器照 ask 記「你回了」
+      c.querySelectorAll('.v2wa').forEach(q => q.addEventListener('click', () => { const p = asks.find(x => x.id === pid), a = p && p.ask, o = a && a.options[+q.dataset.a]; if (o) send([pid], PO().askReplyText(a, o), q, { ask: a.askId, label: o }) }))
     })
     const all = document.getElementById('v2wallgo')
     if (all) all.addEventListener('click', () => {
@@ -1929,7 +1948,6 @@
       <div class="hr-l1">
         <section class="hr-sec" id="hrwait"><h2><span>等你回覆</span><b class="hr-count"></b></h2><div class="hr-list"></div></section>
         <nav class="hr-ents" aria-label="人事室">
-          <button class="hr-ent" data-l2="staff"><span class="hr-ei" aria-hidden="true">👥</span><span class="hr-txt"><b>員工</b><small id="hrn-staff"></small></span><span class="hr-go" aria-hidden="true">›</span></button>
           <button class="hr-ent" data-q="tables"><img class="hr-ic" src="${src('hr_ic_tables')}" alt=""><span class="hr-txt"><b>協作桌</b><small id="hrn-tables"></small></span><span class="hr-go" aria-hidden="true">›</span></button>
           <button class="hr-ent" data-l2="away" id="hrent-away"><span class="hr-ei" aria-hidden="true">📱</span><span class="hr-txt"><b>在 App 裡的 Codex</b><small id="hrn-away"></small></span><span class="hr-go" aria-hidden="true">›</span></button>
           <button class="hr-ent" data-q="project"><span class="hr-ei" aria-hidden="true"><i class="ico notes"></i></span><span class="hr-txt"><b>開專案</b><small>從專案的主管卡開人</small></span><span class="hr-go" aria-hidden="true">›</span></button>
@@ -1939,7 +1957,6 @@
       </div>
       <div class="hr-l2" hidden>
         <div class="hr-l2bar"><button class="hr-l2back">‹ 返回</button><h2 class="hr-l2title"></h2></div>
-        <div class="hr-tools" id="hrtools"><label class="hr-search"><span aria-hidden="true">🔍</span><input type="search" placeholder="搜尋員工（名字、職稱）" aria-label="搜尋員工"></label></div>
         <div class="hr-list" id="hrstaff"></div>
       </div>
     </div></div>`
@@ -1958,18 +1975,9 @@
   const avatar = p => `<span class="hr-av" style="background-image:url('${chibiSrc(faceOf(p))}')"></span>`
   const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0)
   const star = p => p.role === 'manager' ? '<i class="hr-star">★</i>' : ''
-  const waitRow = p => `<button class="hr-row" data-id="${esc(p.id)}" data-act="chat">${avatar(p)}<span class="hr-txt"><b>${star(p)}${esc(p.plate)}</b><small><em class="hr-chip wait">${p.approval ? '等你核准' : '等你回覆'}</em>・${minsAgo(p.since)}${p.title ? `<span class="hr-wt">・${esc(p.title)}</span>` : ''}</small></span><span class="hr-go" aria-hidden="true">›</span></button>`
-  const staffRow = p => {
-    const [t, c] = MODE_HR[p.mode] || [p.modeText || p.mode, 'idle']
-    return `<button class="hr-row" data-id="${esc(p.id)}" data-act="chat">${avatar(p)}<span class="hr-txt"><b>${star(p)}${esc(p.plate)}${p.kind === 'codex' ? ' <i class="hr-tag">Codex</i>' : ''}</b><small><em class="hr-dot ${c}"></em>${esc(t)}${p.title && p.title !== p.plate ? '・' + esc(p.title) : ''}</small></span><span class="hr-go" aria-hidden="true">›</span></button>`
-  }
-  // 員工頁的收合：每組（協作桌 t<id>、辦公區 office）收起來的記在本機；搜尋時不管收合，直接列結果
-  const FOLD_KEY = 'po-hr-fold'
-  let fold = new Set()
-  try { fold = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')) } catch {}
-  const saveFold = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...fold])) } catch {} }
-  let hrQuery = '', l2 = '' // l2：'' 第一層；'staff'｜'wait'｜'away' 第二層
-  const L2T = { staff: '員工', wait: '等你回覆', away: '在 App 裡的 Codex' }
+  const waitRow = p => `<button class="hr-row" data-id="${esc(p.id)}" data-act="chat">${avatar(p)}<span class="hr-txt"><b>${star(p)}${esc(p.plate)}</b><small><em class="hr-chip wait">${p.approval ? '等你核准' : p.asking ? '在問你' : '等你回覆'}</em>・${minsAgo(p.asking && p.ask ? p.ask.at : p.since)}${p.asking && p.ask ? `<span class="hr-wt">・${esc(p.ask.question)}</span>` : p.title ? `<span class="hr-wt">・${esc(p.title)}</span>` : ''}</small></span><span class="hr-go" aria-hidden="true">›</span></button>`
+  let l2 = '' // l2：'' 第一層；'wait'｜'away' 第二層（0.67.2 拿掉員工頁，員工總覽改成關係圖）
+  const L2T = { wait: '等你回覆', away: '在 App 裡的 Codex' } // 0.67.2：員工頁拿掉（員工總覽改成關係圖，在頂端）
   /** 排班：今天還沒到的次數（暫停的不算） */
   function shiftsLeft(list, now = new Date()) {
     const hm = now.getHours() * 60 + now.getMinutes(), d = now.getDay()
@@ -1978,15 +1986,14 @@
   function hrRender() {
     if (hr.style.display !== 'flex' || !st) return
     const people = st.people || [], tables = st.tables || []
-    const waiting = people.filter(p => p.mode === 'waiting').sort((a, b) => (a.since || 0) - (b.since || 0))
+    const waitAt = p => (p.asking && p.ask ? p.ask.at : p.since || 0)
+    const waiting = people.filter(waits).sort((a, b) => waitAt(a) - waitAt(b))
     const away = awayList()
     // ---- 第一層 ----
     hr.querySelector('#hrwait .hr-count').textContent = waiting.length || ''
     hr.querySelector('#hrwait').style.display = waiting.length ? '' : 'none'
     hr.querySelector('#hrwait .hr-list').innerHTML = waiting.slice(0, 3).map(waitRow).join('') +
       (waiting.length > 3 ? `<button class="hr-more" data-l2="wait">還有 ${waiting.length - 3} 位 ›</button>` : '')
-    const stuck = people.filter(p => p.mode === 'blocked').length
-    hr.querySelector('#hrn-staff').textContent = `${people.length} 位在線${stuck ? `・${stuck} 位卡住` : ''}`
     const noBoss = tables.filter(t => t.noBoss).length
     hr.querySelector('#hrn-tables').textContent = `${tables.length} 桌${noBoss ? `・缺主管 ${noBoss} 桌` : ''}`
     hr.querySelector('#hrent-away').style.display = away.length ? '' : 'none'
@@ -1998,7 +2005,6 @@
     // ---- 第二層 ----
     if (!l2) return
     if (l2 === 'away' && !away.length) { closeL2(); return }
-    hr.querySelector('#hrtools').style.display = l2 === 'staff' ? '' : 'none'
     const list = hr.querySelector('#hrstaff')
     if (l2 === 'wait') { list.innerHTML = waiting.map(waitRow).join('') || '<div class="hr-empty">沒有人在等你</div>'; return }
     if (l2 === 'away') {
@@ -2006,27 +2012,6 @@
       list.innerHTML = away.map(a => `<button class="hr-row" data-away="${esc(a.id)}">${avatar({ species: 'chatgpt' })}<span class="hr-txt"><b>${esc(a.plate)} <i class="hr-tag">Codex</i></b><small><em class="hr-dot idle"></em>在 App 裡・${a.handedOff ? '從辦公室交過去' : '在 App 新開的'}${a.at ? '・' + (a.handedOff ? '' : '關掉 ') + esc(awayTm.get(a.id)) : ''}${a.resumable ? '・點了可接回後台' : '・' + esc(a.why || '現在接不回來')}</small></span></button>`).join('')
       return
     }
-    const q = hrQuery.trim().toLowerCase()
-    const order = (a, b) => (b.role === 'manager') - (a.role === 'manager') || String(a.plate).localeCompare(String(b.plate), 'zh-Hant')
-    if (q) {
-      const hit = people.filter(p => [p.plate, p.title, p.agent, p.name].some(v => v && String(v).toLowerCase().includes(q))).sort(order)
-      list.innerHTML = hit.map(staffRow).join('') || '<div class="hr-empty">找不到符合的員工</div>'
-      return
-    }
-    // 按位置分組：每張協作桌一組（桌名＋人數、主管第一），其他人一組「辦公區」
-    const byId = new Map(people.map(p => [p.id, p])), seen = new Set()
-    const groups = tables.map(t => {
-      const ms = (t.members || []).map(id => byId.get(id)).filter(Boolean)
-      ms.forEach(p => seen.add(p.id))
-      return { key: 't' + t.id, name: t.name || t.label || `協作桌 ${t.id}`, ms }
-    }).filter(g => g.ms.length)
-    const rest = people.filter(p => !seen.has(p.id))
-    if (rest.length) groups.push({ key: 'office', name: '辦公區', ms: rest })
-    list.innerHTML = groups.map(g => {
-      const shut = fold.has(g.key)
-      return `<section class="hr-grp${shut ? ' shut' : ''}"><button class="hr-gh" data-fold="${esc(g.key)}" aria-expanded="${!shut}"><b>${esc(g.name)}</b><small>${g.ms.length} 人</small><span class="hr-gc" aria-hidden="true">${shut ? '▸' : '▾'}</span></button>` +
-        (shut ? '' : `<div class="hr-gl">${g.ms.sort(order).map(staffRow).join('')}</div>`) + '</section>'
-    }).join('') || '<div class="hr-empty">目前沒有員工在線</div>'
   }
   function openL2(kind) {
     l2 = kind
@@ -2046,7 +2031,7 @@
     if (!(PO().RM && PO().RM.matches)) { l1.classList.remove('c1back'); void l1.offsetWidth; l1.classList.add('c1back') }
     hrRender()
   }
-  function openHR() { l2 = ''; hr.querySelector('.hr-l2').hidden = true; hr.querySelector('.hr-l1').hidden = false; PO().pop(hr, 'flex'); hrRender(); hr.querySelector('.hr-back').focus() }
+  function openHR() { if (window.PO_SCENE.setTab) window.PO_SCENE.setTab('office'); l2 = ''; hr.querySelector('.hr-l2').hidden = true; hr.querySelector('.hr-l1').hidden = false; PO().pop(hr, 'flex'); hrRender(); hr.querySelector('.hr-back').focus() }
   function closeHR() { PO().unpop(hr) }
   window.PO_SCENE.openHR = openHR
   PO().onState(() => hrRender())
@@ -2054,13 +2039,10 @@
   hr.querySelector('.hr-l2back').addEventListener('click', closeL2)
   hr.addEventListener('keydown', e => { if (e.key === 'Escape') { if (l2) closeL2(); else closeHR() } })
   hr.querySelector('.hr-hire').addEventListener('click', () => PO().openHire())
-  hr.querySelector('.hr-search input').addEventListener('input', e => { hrQuery = e.target.value; hrRender() })
   hr.addEventListener('click', e => {
     const q = e.target.closest('[data-q]')
     if (q) { if (q.dataset.q === 'tables') openTables(); else if (q.dataset.q === 'project') openCardsV2('project'); else if (q.dataset.q === 'shift') PO().openShift(); else PO().openPay(); return }
     const g = e.target.closest('[data-l2]'); if (g) { openL2(g.dataset.l2); return }
-    const f = e.target.closest('[data-fold]')
-    if (f) { const k = f.dataset.fold; if (fold.has(k)) fold.delete(k); else fold.add(k); saveFold(); hrRender(); return }
     const r = e.target.closest('.hr-row'); if (!r) return
     if (r.dataset.away) { awayGo(r.dataset.away); return }
     const p = (st && st.people || []).find(x => x.id === r.dataset.id); if (!p) { toast('這位已經不在線'); return }
@@ -2069,4 +2051,5 @@
   // 標題列的「☰ 人事室」與「N 人在線 · M 位等你」都開人事室
   document.getElementById('hrbtn').addEventListener('click', openHR)
   document.getElementById('count').addEventListener('click', openHR)
+
 })()

@@ -4,7 +4,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { _setOpenRoleRun, _stuck, CODEX_WIN_TEXT, folderTrusted, hireWindows, initHr, _hrDeps, openRoleArgv, runOpenRole, spawnSyncW, stuckView, watchWinHire, winLaunches, winLaunchSet, winWindowOf, type Person } from './hr'
+import { _setOpenRoleRun, _stuck, rcArgs, CODEX_WIN_TEXT, folderTrusted, hireWindows, initHr, _hrDeps, openRoleArgv, runOpenRole, spawnSyncW, stuckView, watchWinHire, winLaunches, winLaunchSet, winWindowOf, type Person } from './hr'
 
 const base = mkdtempSync(join(tmpdir(), 'po-winhire-'))
 const cfg = join(base, 'cfg'), work = join(base, 'work'), fresh = join(base, 'fresh')
@@ -32,7 +32,7 @@ test('招聘：組 open_role.py 的參數（名字、資料夾、sid、模型、
   expect(arg(a, '--role')).toBe('小明')
   expect(a).toContain('--name-only')
   expect(a).toContain('--json')
-  expect(a).toContain('--remote-control')
+  expect(a).not.toContain('--remote-control') // 0.66.5：預設不加（remote*.json 設 hireRemoteControl:true 才加，見下面那則）
   expect(arg(a, '--dir')).toBe(work)
   expect(arg(a, '--session-id')).toBe(r.sid!)
   expect(arg(a, '--model')).toBe('opus')
@@ -251,4 +251,23 @@ test('spawnSyncW：Windows 閒置後第一次被假逾時砍掉（沒到時間�
   f = mk([{ ...killed, stdout: Buffer.from('{"sid":"s"}') }, ok]); expect(spawnSyncW(['x'], o, true, f.run).exitCode).toBe(null); expect(f.n()).toBe(1) // 已有輸出＝真的跑了，不重跑
   f = mk([{ exitCode: 1, stdout: Buffer.from(''), stderr: Buffer.from('') }, ok]); expect(spawnSyncW(['x'], o, true, f.run).exitCode).toBe(1); expect(f.n()).toBe(1)
   f = mk([killed, ok]); expect(spawnSyncW(['x'], { stdout: 'pipe' }, true, f.run).exitCode).toBe(null); expect(f.n()).toBe(1) // 沒設 timeout
+})
+
+test('0.66.5 --remote-control: off by default for hire (tmux and Windows) and summon; hireRemoteControl:true turns it on', () => {
+  const deps = _hrDeps()!
+  expect(rcArgs('小明')).toEqual([]) // 沒給 hireRemoteControl＝不加
+  initHr({ ...deps, hireRemoteControl: () => false })
+  expect(rcArgs('小明')).toEqual([])
+  expect(hireWindows({ name: '甲', model: 'opus', dir: work }, {}).ok).toBe(true)
+  expect(calls.at(-1)!.args).not.toContain('--remote-control')
+  initHr({ ...deps, hireRemoteControl: () => true })
+  expect(rcArgs('小明')).toEqual(['--remote-control', '小明']) // Mac tmux：名字當 Remote Control 的對話標題（照 0.66.4 以前）
+  expect(rcArgs()).toEqual(['--remote-control'])
+  expect(hireWindows({ name: '乙', model: 'opus', dir: work }, {}).ok).toBe(true)
+  expect(calls.at(-1)!.args).toContain('--remote-control')
+  initHr(deps)
+  // 三處都改用 rcArgs，原始碼裡不再有寫死的 '--remote-control'
+  const src = require('node:fs').readFileSync(join(import.meta.dir, 'hr.ts'), 'utf8') as string
+  expect(src.match(/\.\.\.rcArgs\((name)?\)/g)).toEqual(['...rcArgs(name)', '...rcArgs()', '...rcArgs()'])
+  expect(src.match(/'--remote-control'/g)).toEqual(["'--remote-control'"]) // 只剩 rcArgs 裡那一個
 })

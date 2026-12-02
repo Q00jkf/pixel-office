@@ -21,7 +21,6 @@
   #stale { color: #ffcd75; display: none; }
   header { position: sticky; top: 0; z-index: 1; }
   #count { cursor: pointer; }
-  #hrbtn { border: 1px solid #ffcd75; border-radius: 6px; background: none; color: #ffcd75; font: inherit; padding: 2px 10px; cursor: pointer; }
   main { min-height: calc(100% - 37px); }
   #card { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: #f4f4f4; border-top: 3px solid var(--bar); box-shadow: 0 -4px 16px #0003; font-size: 15px; line-height: 1.6; display: none; }
   #card h2 { margin: 0 0 4px; font-size: 18px; }
@@ -157,7 +156,7 @@
 </script>
 <div id="autobar" hidden style="position:sticky;top:0;z-index:50;background:#b71c1c;color:#fff;padding:6px 10px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span id="autotext"></span><button id="autooff" type="button" style="margin-left:auto">全部關閉</button></div>
 <div id="alertbar" hidden style="background:#fff3e0;color:#b71c1c;padding:6px 10px;font-size:13px"></div>
-<header><span id="count">像素辦公室</span><span id="stale">連線中斷，畫面停在 <b id="at"></b></span><span id="login" style="display:none;color:#c33"></span><button id="hrbtn" type="button">☰ 人事室</button></header>
+<header><span id="count">像素辦公室</span><span id="stale">連線中斷，畫面停在 <b id="at"></b></span><span id="login" style="display:none;color:#c33"></span><nav id="topnav" aria-label="主選單"><button id="staffbtn" type="button" aria-pressed="false">員工總覽</button><button id="hrbtn" type="button">人事室</button></nav></header>
 <main></main>
 <div id="card"><div id="c1"><div class="tbar"><img id="cchibi" class="kvchibi" alt="" hidden><h2 id="cname"></h2><button id="close" class="tclose" aria-label="關閉"></button></div><div id="info"></div>
   <div id="reply"></div>
@@ -317,8 +316,8 @@
       if (typeof st.now === 'number') skew = st.now - Date.now() // 伺服器時間（0.63.56）：允許卡倒數照伺服器的鐘，手機時鐘不準也一樣
       if (picked) show(find(picked), true)
       warmReplies()
-      const waiting = people().filter(p => p.mode === 'waiting').length
-      $('count').textContent = `${people().length} 人在線` + (waiting ? ` · ${waiting} 位等你` : '')
+      const waiting = people().filter(isWaiting).length
+      fitCount(people().length, waiting)
       $('stale').style.display = 'none'
       $('login').style.display = 'none'
       lastOk = new Date()
@@ -364,12 +363,17 @@
     if (!refresh) { closeSub(); cardGen++; cardAtt.clear() } // 換人：圖不跟過去（不能送錯人） // 重新點人：回第一層；開啟世代加一（晚到的回應靠它判斷）
     picked = p.id
     const rep = $('reply'), body = rep.querySelector('.md')
-    const keep = body && body.dataset.at === String(p.reply?.at) // 同一則回覆：不重畫，捲到哪就停在哪
-    const head = p.reply ? `最新回覆（${ago(p.reply.at)}）` + (p.reply.ask ? ` · 問你：${p.reply.ask.slice(0, 40)}` : '') : ''
-    // 他最後說的話：先三行，點了展開／收起（同一則回覆不重畫，展開狀態留著）
+    const askKey = p.ask ? p.ask.askId + (p.ask.answered ? ':a' : '') : ''
+    const keep = body && body.dataset.at === String(p.reply?.at) && rep.dataset.ask === askKey // 同一則回覆、同一張問題卡：不重畫，捲到哪就停在哪
+    const head = p.ask ? (p.ask.answered ? `他問過你（${ago(p.ask.at)}）・你回了「${p.ask.answered.text}」` : `他在問你（${ago(p.ask.at)}）`)
+      : p.reply ? `最新回覆（${ago(p.reply.at)}）` + (p.reply.ask ? ` · 問你：${p.reply.ask.slice(0, 40)}` : '') : ''
+    // 他最後說的話：先三行，點了展開／收起（同一則回覆不重畫，展開狀態留著）；0.67.0 有問題卡：摘要、問題、按鈕在上面，完整回覆收成一行
     if (!keep) {
-      rep.innerHTML = p.reply ? `<div class="head">${esc(head)}</div><div class="md clamp" data-at="${p.reply.at}">${replyMd(p)}</div><div class="more" hidden>▾ 看全部</div>` : '<div class="head">還沒有回覆（做完一輪才有）</div>'
-      const m = rep.querySelector('.md'); if (m) requestAnimationFrame(() => { rep.querySelector('.more').hidden = m.scrollHeight <= m.clientHeight + 2 })
+      rep.dataset.ask = askKey
+      rep.innerHTML = p.ask ? `<div class="head">${esc(head)}</div>${askBlock(p.ask)}` + (p.reply ? `<div class="md clamp folded" data-at="${p.reply.at}">${replyMd(p)}</div><div class="more">▾ 看他完整的回覆</div>` : '')
+        : p.reply ? `<div class="head">${esc(head)}</div><div class="md clamp" data-at="${p.reply.at}">${replyMd(p)}</div><div class="more" hidden>▾ 看全部</div>` : '<div class="head">還沒有回覆（做完一輪才有）</div>'
+      rep.querySelectorAll('[data-qa]').forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); const q = find(p.id); if (q) void askSend(q, +b.dataset.qa, b) }))
+      const m = rep.querySelector('.md'); if (m && !m.classList.contains('folded')) requestAnimationFrame(() => { rep.querySelector('.more').hidden = m.scrollHeight <= m.clientHeight + 2 })
     } else rep.querySelector('.head').textContent = head
     // 自己送出的結果（照片已送出、沒送出的原因）不被每秒重畫蓋掉：成功留 5 秒，失敗留到下一次送出、換人或關卡（顧問「照片已送出」裁示）
     const note = cardNote && cardNote.id === p.id && cardNote.gen === cardGen && (cardNote.err || Date.now() - cardNote.at < NOTE_OK_MS) ? cardNote : null
@@ -388,11 +392,13 @@
     drawHr()
   }
   $('close').addEventListener('click', () => show())
+  const rep0 = () => $('reply')
   $('reply').addEventListener('click', ev => {
-    if (ev.target.closest('a')) return
+    if (ev.target.closest('a, button')) return
     const m = $('reply').querySelector('.md'), more = $('reply').querySelector('.more'); if (!m || !more) return
+    if (m.classList.contains('folded')) { m.classList.remove('folded', 'clamp'); more.textContent = '▴ 收起'; return } // 問題卡下面收著的完整回覆：點了整則打開
     if (more.hidden && m.classList.contains('clamp')) return // 三行內放得下：不用展開
-    m.classList.toggle('clamp'); more.hidden = false; more.textContent = m.classList.contains('clamp') ? '▾ 看全部' : '▴ 收起'
+    m.classList.toggle('clamp'); more.hidden = false; more.textContent = m.classList.contains('clamp') ? (rep0().dataset.ask ? '▾ 看他完整的回覆' : '▾ 看全部') : '▴ 收起'
   })
   $('say').addEventListener('submit', async ev => {
     ev.preventDefault()
@@ -561,7 +567,34 @@
   const sheetId = () => sheetN
   const LOADING = '<div class="note po-load">讀取中</div>'
   const opt = (p, sel) => `<option value="${esc(p.id)}"${p.id === sel ? ' selected' : ''}>${esc(p.plate)}${p.code && p.code !== p.plate ? '（' + esc(p.code) + '）' : ''}</option>`
-  const waitingList = () => people().filter(p => p.mode === 'waiting').sort((a, b) => (a.since || 0) - (b.since || 0))
+  // 等你回覆（0.67.0）：卡在允許、開著選擇框（mode＝waiting），或有 office_ask 的問題卡還沒回（伺服器算好 asking）
+  // 0.67.2 頂端兩顆按鈕（員工總覽｜人事室；員工頁併進員工總覽，兩個入口並排、人事室在右）：左邊人數照留；
+  // 放不下（320 寬）就縮成「8 在線・3 等你」，再放不下就只寫「8 在線」（只看量出來的寬度，不猜螢幕）
+  function fitCount(n, w) {
+    const el = $('count'), tries = [`${n} 人在線` + (w ? ` · ${w} 位等你` : ''), `${n} 在線` + (w ? `・${w} 等你` : ''), `${n} 在線`]
+    for (const t of tries) { el.textContent = t; el.dataset.short = String(t !== tries[0]); if (el.scrollWidth <= el.clientWidth + 1) break }
+    el.title = tries[0]
+  }
+  const isWaiting = p => p.mode === 'waiting' || !!p.asking
+  const waitingList = () => people().filter(isWaiting).sort((a, b) => (a.ask && a.asking ? a.ask.at : a.since || 0) - (b.ask && b.asking ? b.ask.at : b.since || 0))
+  // 問題卡（office_ask）：灰字摘要、粗體問題、1～3 顆按鈕（第一顆是建議、主色）；按了就把按鈕上的字當回覆送出（/command，跟自己打字一樣，不跳確認）
+  const askReply = (a, label) => `回覆你的問題「${a.question.length > 40 ? a.question.slice(0, 40) + '…' : a.question}」：${label}`
+  function askBlock(a) {
+    return `<div class="nx">${a.summary ? `<div class="sum">${esc(a.summary)}</div>` : ''}<div class="q">${esc(a.question)}</div>` +
+      `<div class="btns">${a.options.map((o, i) => `<button type="button" class="mbtn${i ? '' : ' go'}" data-qa="${i}"${a.answered ? ' disabled' : ''}>${esc(o)}</button>`).join('')}</div></div>`
+  }
+  /** 按問題卡的按鈕：送按鈕上的字（前面帶問題，他收到時可能在做別的事）；伺服器照 ask 記「你回了」 */
+  async function askSend(p, i, el) {
+    const a = p.ask, label = a && a.options[i]
+    if (!label || a.answered) return false
+    if (el) el.disabled = true
+    const j = await post('/command', { id: p.id, text: askReply(a, label), ask: a.askId, label })
+    if (!j.ok && !j.unsure) { if (el) el.disabled = false; toast(`沒送出：${j.error || j.text || '失敗'}`); return false }
+    a.answered = { text: label, at: Date.now() }; p.asking = false
+    toast(j.unsure ? `${p.plate}：可能稍後才到，先不要重送` : `已回 ${p.plate}：${label}`)
+    load()
+    return true
+  }
 
   // 🔔 等你回覆：一次一位，看他最後說什麼、直接回
   let qSkip = []
@@ -781,7 +814,7 @@
   /** 第一層的狀態列：「正在寫・Opus・中・自動・記憶 40%」；待核准、錯誤另起一行警示 */
   function statLine(p) {
     const c = cfgNow(p)
-    const parts = [MODE[p.mode] || p.modeText || p.mode, c.model ? c.model.name.split(' ')[0] : p.model ? String(p.model).split(' ')[0] : '', c.effort && c.effort.name, c.perm && c.perm.name, p.ctx != null ? `記憶 ${p.ctx}%` : '']
+    const parts = [p.asking && p.mode !== 'waiting' ? '在問你' : MODE[p.mode] || p.modeText || p.mode, c.model ? c.model.name.split(' ')[0] : p.model ? String(p.model).split(' ')[0] : '', c.effort && c.effort.name, c.perm && c.perm.name, p.ctx != null ? `記憶 ${p.ctx}%` : '']
     return `<div class="cstat">${esc(parts.filter(Boolean).join('・'))}</div>` +
       (p.approval ? `<div class="cwarn">待核准：${esc(p.approval)}</div>` : '') +
       (p.lastError ? `<div class="cwarn err">錯誤：${esc(p.lastError.text)}（${ago(p.lastError.at)}）</div>` : '')
@@ -1066,7 +1099,7 @@
   // 頂端狀態列（11-26 定案 B3）：狀態（正在寫／等你／卡在允許）＋打斷鈕；原人物卡那行（模型・投入程度・模式・記憶）；左邊 Q 版大頭
   // 第二階段（0.63.51 伺服器介面）：caps 有就照它（send／interrupt／handoff…），沒有（舊伺服器）照舊推論
   const roOf = p => p.away || (p.caps ? p.caps.send === false : p.kind === 'codex' && (p.src === 'app' || (!p.src && !p.ctl))) // 只能看：灰卡、App 裡的 Codex
-  const chatMode = p => p.away ? 'App 裡（已關）' : p.mode === 'waiting' && (p.approval || p.approvalInfo) ? '卡在允許' : p.mode === 'waiting' && p.hookBlocked ? '可能卡在允許・電腦的安全設定擋住手機核准，請到電腦按' : p.mode === 'waiting' ? '等你' : MODE[p.mode] || p.modeText || p.mode || ''
+  const chatMode = p => p.away ? 'App 裡（已關）' : p.mode === 'waiting' && (p.approval || p.approvalInfo) ? '卡在允許' : p.mode === 'waiting' && p.hookBlocked ? '可能卡在允許・電腦的安全設定擋住手機核准，請到電腦按' : p.mode === 'waiting' ? '等你' : p.asking ? '在問你' : MODE[p.mode] || p.modeText || p.mode || ''
   /** 灰卡（state.codexAway）：不在名冊、只能看完整對話，頂端放「接回後台」 */
   function awayOf(id) {
     const a = ((st && st.codexAway) || []).find(x => x.id === id)
@@ -1081,7 +1114,7 @@
     $('chcfg').hidden = !!p.away || (ro && !!p.caps && p.caps.cfg === false) // 審查 K-2：唯讀又不能設定（在線 App Codex）也收起，跟灰卡一致
     const mt = chatMode(p) + (!p.away && p.tool && /^(thinking|typing|reading)$/.test(p.mode) ? ` · ${p.tool}` : '')
     if (m.textContent !== mt) m.textContent = mt // 有變才改（狀態列是 live region，每秒重設同樣的字會一直唸）
-    m.className = p.away ? 'wait' : p.mode === 'waiting' ? (p.approval || p.approvalInfo ? 'ask' : 'wait') : p.mode === 'blocked' ? 'bad' : /^(thinking|typing|reading)$/.test(p.mode) ? 'busy' : ''
+    m.className = p.away ? 'wait' : p.mode === 'waiting' || p.asking ? (p.approval || p.approvalInfo ? 'ask' : 'wait') : p.mode === 'blocked' ? 'bad' : /^(thinking|typing|reading)$/.test(p.mode) ? 'busy' : ''
     if (p.away) {
       // 灰卡：只有「接回後台」（能不能接照 codexAway 的 resumable／why）
       const a = p.away
@@ -1165,10 +1198,28 @@
   // ---------- 卡在允許（B5，伺服器工程師B phone-approve）：照 approvalInfo.options 出按鈕 ----------
   // 一定有「到電腦上看」（只說明、不送）；允許鍵從卡出現（at）算 1 秒後才能按；按下鎖「處理中…」，等卡消失或 nonce 換了才解鎖，5 秒還在就說「還沒處理到」並解鎖
   // 拒絕可以附原因（選填，最多 300 字）；不做「以後都允許」。舊伺服器只有 approval 字串：照舊只顯示內容、請到電腦上按
+  // ---------- 0.67.0 問題卡（office_ask）：完整對話下面、輸入框上面（卡在允許時讓給允許卡）----------
+  // 他在問你＋灰字摘要＋粗體問題＋按鈕（第一顆主色）；按了就把按鈕上的字當回覆送出（跟自己打字一樣），按過的寫「你回了」
+  function drawQ(p) {
+    const box = $('chask'), a = p.ask
+    const key = 'q|' + a.askId + '|' + (a.answered ? a.answered.text : '')
+    if (key === chat.askKey) return
+    chat.askKey = key
+    box.hidden = false
+    box.innerHTML = `<div class="mcard chq"><b>${a.answered ? `他問過你・你回了「${esc(a.answered.text)}」` : '他在問你'}</b>` +
+      (a.summary && !a.answered ? `<span class="sum">${esc(a.summary)}</span>` : '') + `<span class="q">${esc(a.question)}</span></div>` +
+      (a.answered ? '' : `<div class="g2 chqb">${a.options.map((o, i) => `<button type="button" class="chip${i ? '' : ' prim'}" data-qa="${i}">${esc(o)}</button>`).join('')}</div>`)
+    box.querySelectorAll('[data-qa]').forEach(b => b.addEventListener('click', async () => {
+      box.querySelectorAll('[data-qa]').forEach(x => { x.disabled = true })
+      const q = find(p.id)
+      if (!q || !(await askSend(q, +b.dataset.qa, b))) { box.querySelectorAll('[data-qa]').forEach(x => { x.disabled = false }); return }
+      chat.askKey = ''; drawQ(q)
+    }))
+  }
   const APPWHERE = p => p.kind === 'codex' ? 'ChatGPT／Codex App' : p.kind === 'agy' ? 'agy 視窗' : '電腦上的 Claude'
   function drawAsk(p) {
     const box = $('chask'), info = p.approvalInfo
-    if (!p.approval && !info) { box.hidden = true; box.innerHTML = ''; chat.askKey = ''; chat.ask = null; return }
+    if (!p.approval && !info) { chat.ask = null; if (p.ask) { drawQ(p); return } box.hidden = true; box.innerHTML = ''; chat.askKey = ''; return } // 0.67.0：沒有允許卡時，這格放問題卡
     box.hidden = false
     const nonce = info ? info.nonce : ''
     // 按過的那張：卡消失或換了 nonce 就解鎖（上面 return 已處理消失）；同一張超過 5 秒還在＝還沒處理到
@@ -1282,6 +1333,7 @@
   window.PO = {
     __cardAtt: cardAtt, // e2e 用（塞假的大圖量 8 MB 上限）
     __openSub: openSub, // e2e 用：舊的 sub.kind（home 等）也要開整頁設定（顧問條件 1）
+    askReplyText: askReply, // 0.67.0：scene.js 整桌回覆的問題卡按鈕用同一句
     demo: DEMO, demoN, esc, md, toast, post, attachTo, attReady, photoField, sendLock, sendUnlock, reqLock, reqUnlock, reqBusy, cfgOpts, EFFORTS, PERMS, sheet, sheetId, LOADING, pop, unpop, isOn, RM, closeSheet, show, openChat, openAwayChat: id => { const p = awayOf(id); if (p) openChat(p); else toast('這位已經不在 App 清單上') }, openHire, openQueue, openPay, openShift, openProfile, load,
     state: () => st, people, find, onState: f => { listeners.push(f); if (st) f(st) },
   }

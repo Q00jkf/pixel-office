@@ -49,7 +49,21 @@ export function linkBadge(l: Link, t: PanelTarget): string | undefined {
 
 // ---------- /state.json → 面板要畫的人與桌 ----------
 
-export type StatePerson = V2Person & { model?: string; effort?: string; name?: string; title?: string; modeText?: string; tool?: string; since?: number; reply?: string; caps?: { key?: boolean }; host?: string; perm?: string; canPerm?: boolean; canModel?: boolean; canEffort?: boolean; hasCan?: boolean; whyModel?: string; whyEffort?: string; switching?: string; effortSwitching?: string; efforts?: string[]; surface?: 'app' | 'cli'; agyAuto?: boolean; agyOld?: boolean; agyPyGone?: boolean; autoByPC?: boolean; verWarn?: { level: 'old' | 'bad'; ver: string; text: string }; approvalInfo?: { tool?: string; desc?: string; nonce?: string; kind?: string; options?: { key: string; label: string }[] } }
+/** office_ask 的問題卡（0.67.0，伺服器 askOf 給的）：摘要、一個問題、1～3 個選項（第一個是建議）；answered＝已經按過按鈕 */
+export type AskCard = { askId: string; summary: string; question: string; options: string[]; at: number; answered?: { text: string; at: number } }
+export function askFrom(a: unknown): AskCard | undefined {
+  const x = a as any
+  if (!x || typeof x.askId !== 'string' || typeof x.question !== 'string' || typeof x.at !== 'number' || !Array.isArray(x.options)) return undefined
+  const options = x.options.filter((o: unknown): o is string => typeof o === 'string' && o.trim() !== '').map((o: string) => o.trim().slice(0, 20)).slice(0, 3)
+  if (!options.length) return undefined
+  return { askId: x.askId.slice(0, 40), summary: typeof x.summary === 'string' ? x.summary.slice(0, 300) : '', question: x.question.slice(0, 120), options, at: x.at,
+    ...(x.answered && typeof x.answered.text === 'string' && typeof x.answered.at === 'number' ? { answered: { text: x.answered.text.slice(0, 200), at: x.answered.at } } : {}) }
+}
+/** 按問題卡的按鈕送出的字（跟手機一樣）：前面帶問題，他收到時可能在做別的事 */
+export const askReplyText = (a: AskCard, label: string) => `回覆你的問題「${a.question.length > 40 ? `${a.question.slice(0, 40)}…` : a.question}」：${label}`
+/** 等你回覆：卡在允許、開著選擇框（mode＝waiting），或有問題卡還沒回（0.67.0） */
+export const waitsForYou = (p: { mode?: string; asking?: boolean }) => p.mode === 'waiting' || !!p.asking
+export type StatePerson = V2Person & { ask?: AskCard; model?: string; effort?: string; name?: string; title?: string; modeText?: string; tool?: string; since?: number; reply?: string; caps?: { key?: boolean }; host?: string; perm?: string; canPerm?: boolean; canModel?: boolean; canEffort?: boolean; hasCan?: boolean; whyModel?: string; whyEffort?: string; switching?: string; effortSwitching?: string; efforts?: string[]; surface?: 'app' | 'cli'; agyAuto?: boolean; agyOld?: boolean; agyPyGone?: boolean; autoByPC?: boolean; verWarn?: { level: 'old' | 'bad'; ver: string; text: string }; approvalInfo?: { tool?: string; desc?: string; nonce?: string; kind?: string; options?: { key: string; label: string }[] } }
 export type StuckEntry = { id: string; title: string; options: { id: string; label: string }[] }
 export type PermOpt = { v: string; name: string }
 export type AutoChange = { at: number; target: string; on: boolean; by: { via: string; email?: string; exe?: string; parent?: string } }
@@ -81,6 +95,8 @@ export function fromState(j: unknown, now: number): PanelState | undefined {
       ...(typeof p.modeText === 'string' ? { modeText: p.modeText } : {}),
       ...(typeof p.tool === 'string' ? { tool: p.tool } : {}),
       ...(typeof p.since === 'number' ? { since: p.since } : {}),
+      ...((a => (a ? { ask: a } : {}))(askFrom(p.ask))), // 0.67.0 問題卡
+      ...(p.asking === true ? { asking: true } : {}),
       // 伺服器的 reply 是 { text, at, ask }（lastReply）；舊的字串也認
       ...(typeof p.reply === 'string' ? { reply: p.reply } : p.reply && typeof p.reply.text === 'string' ? { reply: p.reply.text } : {}),
       // 伺服器的 caps（capsOf）：interrupt＝能打斷（tmux 有 pane、或外掛 HR 接得上）；舊欄位 key 也認
@@ -241,7 +257,9 @@ export function newChanges(list: AutoChange[], seenAt: number): { fresh: AutoCha
 
 export type TableMember = { id: string; plate: string; role?: string; mode?: string; modeText?: string; kind?: string; agent?: string
   // 0.65.3：等你回覆用（等了多久、最後說的話、卡在允許的工具名）
-  since?: number; reply?: string; approval?: string }
+  since?: number; reply?: string; approval?: string
+  // 0.67.0：問題卡（office_ask）
+  ask?: AskCard; asking?: boolean }
 export type TableInfo = { id: number; name: string; size: number; teamName?: string; status?: string; collab?: string; auto?: boolean; members: TableMember[]; noMgr: boolean; sizes: number[]
   // 0.65.3：伺服器算的（缺主管、設成一組的四種狀態、待你決定幾件、進行中任務幾件）
   noBoss: boolean; grouped: boolean; groupPartial: boolean; groupUnreg: number; groupUnnotified: number; decide: number; tasks: number
@@ -255,7 +273,8 @@ export function tableInfo(s: PanelState | undefined, id: number): TableInfo | un
   const ids = Array.isArray(t.members) ? t.members.filter((x): x is string => typeof x === 'string') : []
   const members = ids.map(m => s.people.find(p => p.id === m)).filter((p): p is StatePerson => !!p)
     .map(p => ({ id: p.id, plate: p.plate, role: p.role, mode: p.mode, modeText: p.modeText, ...(p.kind ? { kind: p.kind } : {}), ...((p as any).agent ? { agent: String((p as any).agent) } : {}),
-      ...(typeof p.since === 'number' ? { since: p.since } : {}), ...(typeof p.reply === 'string' ? { reply: p.reply } : {}), ...(typeof p.approval === 'string' ? { approval: p.approval } : {}) }))
+      ...(typeof p.since === 'number' ? { since: p.since } : {}), ...(typeof p.reply === 'string' ? { reply: p.reply } : {}), ...(typeof p.approval === 'string' ? { approval: p.approval } : {}),
+      ...(p.ask ? { ask: p.ask } : {}), ...(p.asking ? { asking: true } : {}) }))
   const x = t as any, cnt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
   return {
     id: t.id, name: t.name, size: t.size, teamName: t.teamName, status: t.status,

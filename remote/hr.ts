@@ -3,7 +3,7 @@
 //   完整對話（像 Claude app 一樣看整段）、升職／調部門、排班（每天幾點替某位員工送一道命令）
 // 每位同事是哪種（狀態檔 addr 的 /tmp/cc-socks/<pid>.sock → <configDir>/sessions/<pid>.json）：
 //   entrypoint=sdk-cli → 從 Claude app 開的（沒有終端機：換模型、打斷要靠對話裡的外掛，見 hooks/register.tsx 的「人事」段）
-//   有 tmux 欄位       → 背景 tmux 裡的終端機對話：可以替他打 /model、/compact、按 Esc
+//   有 tmux 欄位       → 背景 tmux 裡的終端機對話：可以替他打 /compact、按 Esc
 // 招聘：Mac／Linux 開在 tmux；Windows 呼叫 scripts/open_role.py 開獨立視窗（hireWindows）。Codex 招聘只有 Mac／Linux
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,11 +19,16 @@ export type HrDeps = {
   people: () => Person[]
   sendCommand: (id: string, text: string, now?: number) => string | undefined
   port: () => number
+  /** 招聘時要不要加 --remote-control（0.66.5）：remote*.json 的 hireRemoteControl 是 true 才加；沒給＝不加 */
+  hireRemoteControl?: () => boolean
   /** 整桌排班（0.62.13）：協作桌名字（找不到＝沒有這張桌）、到時間對這桌做事（server.ts 給） */
   tableName?: (table: number) => string | undefined
   tableRun?: (table: number, action: 'report', text: string, now: number) => { ok: boolean; msg: string }
 }
 let D: HrDeps
+/** 招聘、叫角色時的 --remote-control 參數（0.66.5）：預設不加，新招的人不會出現在 Claude App 的 Remote Control 清單；
+ *  remote*.json 設 "hireRemoteControl": true 才加。name：Mac tmux 那支會把名字當 Remote Control 的對話標題 */
+export const rcArgs = (name?: string): string[] => D.hireRemoteControl?.() === true ? ['--remote-control', ...(name ? [name] : [])] : []
 export function initHr(deps: HrDeps) {
   D = deps
   mkdirSync(join(D.base, 'hr'), { recursive: true })
@@ -295,7 +300,7 @@ export function hire(b: any, opts: { cwd?: string; addDirs?: (string | undefined
   const name = String(b?.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim()
   if (!name || [...name].length > 20) return { ok: false, text: '名字要 1～20 個字' }
   const model = String(b.model ?? 'sonnet')
-  if (!(model in MODELS)) return { ok: false, text: '不認得的智力等級' }
+  if (!own(MODELS, model)) return { ok: false, text: '不認得的智力等級' }
   const dirs = D.hireDirs()
   const dir = opts.cwd && existsSync(opts.cwd) ? { name: opts.cwd, path: opts.cwd } : dirs.find(d => d.path === b.dir) ?? dirs[0]
   const team = typeof b.team === 'string' && b.team.trim() ? b.team.trim().slice(0, 60) : undefined
@@ -311,7 +316,7 @@ export function hire(b: any, opts: { cwd?: string; addDirs?: (string | undefined
   const cfg = D.hireConfigDir()
   const r = tmux('new-session', '-d', '-s', `po-${sid.slice(0, 8)}`, '-c', dir.path,
     'env', '-u', 'CLAUDE_CODE_CHILD_SESSION', '-u', 'ANTHROPIC_API_KEY', '-u', 'CLAUDECODE', ...(cfg ? [`CLAUDE_CONFIG_DIR=${cfg}`] : []),
-    claudeBin(), '--name', name, ...addDirArgs(opts.addDirs, dir.path), '--remote-control', name, '--model', model, ...mode.args, '--session-id', sid, ...(b.chrome === true ? ['--chrome'] : []), ...(task ? [task] : []))
+    claudeBin(), '--name', name, ...addDirArgs(opts.addDirs, dir.path), ...rcArgs(name), '--model', model, ...mode.args, '--session-id', sid, ...(b.chrome === true ? ['--chrome'] : []), ...(task ? [task] : []))
   if (r.exitCode !== 0) return { ok: false, text: `開不起來：${r.stderr.toString().trim() || r.exitCode}` }
   watchHire(`po-${sid.slice(0, 8)}`, name)
   ctlSet(sid, { effort: mode.effort, perm: mode.perm })
@@ -383,7 +388,7 @@ export function hireWindows(b: any, opts: { cwd?: string; addDirs?: (string | un
   if (b?.agent === 'agy') return hireAgyWin(b, name, opts)
   if (b?.agent === 'codex') return hireCodexWin(b, name, opts)
   const model = String(b.model ?? 'sonnet')
-  if (!(model in MODELS)) return { ok: false, text: '不認得的智力等級' }
+  if (!own(MODELS, model)) return { ok: false, text: '不認得的智力等級' }
   const dirs = D.hireDirs()
   const dir = opts.cwd && existsSync(opts.cwd) ? { name: opts.cwd, path: opts.cwd } : dirs.find(d => d.path === b.dir) ?? dirs[0]
   if (!dir) return { ok: false, text: '沒有可以上班的資料夾（remote.json 的 hireDirs）' }
@@ -401,7 +406,7 @@ export function hireWindows(b: any, opts: { cwd?: string; addDirs?: (string | un
   const r = (() => {
     try {
       return runOpenRole(['--role', name, '--name-only', '--dir', dir.path, '--session-id', sid, '--title', title, '--role-type', b.role === 'manager' ? 'manager' : 'staff',
-        ...(team ? ['--team', team] : []), '--model', model, ...mode.args, ...add.flatMap(d => ['--add-dir', d]), '--remote-control', ...(b.chrome === true ? ['--chrome'] : []),
+        ...(team ? ['--team', team] : []), '--model', model, ...mode.args, ...add.flatMap(d => ['--add-dir', d]), ...rcArgs(), ...(b.chrome === true ? ['--chrome'] : []),
         ...(taskFile ? ['--task-file', taskFile] : [])], cfg)
     } finally { if (taskFile) rmSync(taskFile, { force: true }) }
   })()
@@ -471,7 +476,7 @@ export function summonRole(o: { name: string; card: string; cwd: string; team?: 
     return { ok: true, text: `📇 用 agy 叫了 ${o.name}${o.team ? `（掛在 ${o.team} 底下）` : ''}：電腦上開了一個標題「${o.name}」的 agy 視窗；會花 Google 的用量`, sid: r.sid }
   }
   const model = String(o.b?.model ?? 'opus')
-  if (!(model in MODELS)) return { ok: false, text: '不認得的智力等級' }
+  if (!own(MODELS, model)) return { ok: false, text: '不認得的智力等級' }
   const mode = claudeModeArgs(o.b)
   if (typeof mode === 'string') return { ok: false, text: mode }
   if (!existsSync(o.cwd)) return { ok: false, text: `資料夾不存在：${o.cwd}` }
@@ -480,7 +485,7 @@ export function summonRole(o: { name: string; card: string; cwd: string; team?: 
   const cfg = D.hireConfigDir()
   if (o.b?.trustOk !== true && folderTrusted(o.cwd, cfg) === false) return { ok: false, need: 'trust', text: TRUST_TEXT(o.cwd) }
   const r = runOpenRole(['--role', o.name, '--dir', o.cwd, '--card', o.card, '--role-type', o.manager ? 'manager' : 'staff', ...(o.team ? ['--team', o.team] : []),
-    '--model', model, ...mode.args, '--remote-control'], cfg)
+    '--model', model, ...mode.args, ...rcArgs()], cfg)
   if ('error' in r) return r.code === 3 ? { ok: false, online: true, text: `${o.name} 已經在線：改傳話給他` } : { ok: false, text: `開不起來：${r.error}` }
   if (r.pid) winLaunchSet(r.sid, r.pid)
   watchWinHire(r.sid, o.name, r.pid, undefined, undefined, undefined, o.cwd)
@@ -612,10 +617,10 @@ function hireCodexWin(b: any, name: string, opts: { cwd?: string; addDirs?: (str
 export const CODEX_WIN_TEXT = 'Windows 上還不能從手機開 Codex 生圖幫手（要靠 tmux 抓畫面、交件）：請在電腦上開 Codex' // 0.64.6 起招聘可以了，只剩生圖幫手用這句
 
 export async function setModel(id: string, model: string): Promise<{ ok: boolean; text: string }> {
-  if (!(model in MODELS)) return { ok: false, text: '不認得的智力等級' }
+  if (!own(MODELS, model)) return { ok: false, text: '不認得的智力等級' }
   const p = procOf(id)
   if (!p) return { ok: false, text: '這位已經不在線' }
-  // 對話裡的外掛在線就交給它（不跳確認、不動新對話的預設）；沒有才走 tmux 打 /model
+  // 對話裡的外掛在線就交給它（不跳確認、不動新對話的預設）；未連線時回報，避免更動共用設定
   if (hrAlive(p.sessionId)) {
     const from = modelOf(p)
     const r = await hrAsk(p.sessionId, { op: 'model', model: MODEL_ID[model] })
@@ -624,34 +629,11 @@ export async function setModel(id: string, model: string): Promise<{ ok: boolean
     switching.set(id, { model, at: Date.now(), from })
     return { ok: true, text: `🧠 ${nameOf(id)} 換成 ${MODELS[model]}（下一次回覆開始）` }
   }
-  if (!p.pane) return { ok: false, text: NO_HR }
-  // /model 會順便把它存成那套設定「新對話的預設模型」（settings.json 的 model）：換完 5 秒後改回原本的預設，只換這一位
-  const settings = join(p.configDir, 'settings.json')
-  let before: { ok: boolean; model?: string } = { ok: false }
-  try { before = { ok: true, model: JSON.parse(readFileSync(settings, 'utf8')).model } } catch {}
-  if (before.ok) setTimeout(() => {
-    try {
-      const j = JSON.parse(readFileSync(settings, 'utf8'))
-      if (j.model === before.model) return
-      if (before.model === undefined) delete j.model
-      else j.model = before.model
-      writeFileSync(settings, JSON.stringify(j, null, 2) + '\n')
-    } catch {}
-  }, 5000)
-  const no = await typeLine(p.pane, `/model ${model}`, nameOf(id))
-  if (no) return { ok: false, text: no }
-  // 對話有紀錄時 Claude Code 會問「Switch model? 1. Yes」：看到就替他按 Enter（預設就是 Yes）。
-  // 只認最底下這一段就是 Switch model 的確認（0.63.56 複審：不能是允許詢問，或畫面上別處印著這幾個字）
-  for (const ms of [1200, 3000]) setTimeout(() => {
-    const tail = tmux('capture-pane', '-p', '-t', p.pane!).stdout.toString().split('\n').filter(l => l.trim()).slice(-12).join('\n')
-    if (/Switch model\?/.test(tail) && /❯ 1\. Yes/.test(tail) && !/Do you want to|Bash command|Tab to amend/i.test(tail)) tmux('send-keys', '-t', p.pane!, 'Enter')
-  }, ms)
-  switching.set(id, { model, at: Date.now(), from: modelOf(p) })
-  return { ok: true, text: `🧠 ${nameOf(id)} 換成 ${MODELS[model]}（下一輪開始生效）` }
+  return { ok: false, text: NO_HR }
 }
 
 /**
- * 對 tmux 的 Claude 打一行字再按 Enter（0.63.56，安全審 F-2 與複審）：/compact、/clear、/model、/effort 都走這裡。
+ * 對 tmux 的 Claude 打一行字再按 Enter（0.63.56）：/compact、/clear 都走這裡。
  * 先抓畫面：抓不到、或停在確認畫面（允許詢問等，Enter 會選到「1. Yes」）就不送，回原因；gapMs＝打字和 Enter 之間等多久
  */
 export async function typeLine(pane: string, text: string, who: string, gapMs = 0, run: (...a: string[]) => { exitCode: number | null; stdout: { toString(): string } } = tmux): Promise<string | undefined> {
@@ -1149,26 +1131,30 @@ export function editShift(b: any): { ok: boolean; text: string } {
   if (b.op === 'del') { const [x] = list.splice(i, 1); saveShifts(list); return { ok: true, text: `刪掉 ${x.who.name} ${x.time} 的排班` } }
   if (shiftGone(list[i]) && (b.op === 'toggle' || b.op === 'run')) return { ok: false, text: MEET_GONE }
   if (b.op === 'toggle') { list[i].on = !list[i].on; saveShifts(list); return { ok: true, text: list[i].on ? '排班恢復' : '排班暫停' } }
-  if (b.op === 'run') return { ok: true, text: runShift(list, i, Date.now()) }
+  if (b.op === 'run') return runShift(list, i, Date.now())
   return { ok: false, text: '不認得的動作' }
 }
-function runShift(list: Shift[], i: number, now: number, auto = false): string {
+function runShift(list: Shift[], i: number, now: number, auto = false): { ok: boolean; text: string } {
   const x = list[i]
-  if (shiftGone(x)) return `${x.who.name}：${MEET_GONE}` // 舊的開會排班：不跑、不記結果
+  if (shiftGone(x)) return { ok: false, text: MEET_GONE } // 舊的開會排班：不跑、不記結果
   if (auto) x.autoDay = dayOf(now) // 只有自動跑的才記「今天跑過」；手動「現在跑」不影響當天的排班
   if (x.table !== undefined) {
     const r = D.tableRun ? D.tableRun(x.table, 'report', x.text, now) : { ok: false, msg: '這台伺服器不支援整桌排班' }
     x.last = { day: dayOf(now), at: now, ok: r.ok, msg: r.msg }
     saveShifts(list)
-    return `${x.who.name}：${r.msg}`
+    return { ok: r.ok, text: `${x.who.name}：${r.msg}` }
   }
   const people = D.people()
-  const c = people.find(q => q.id === x.who.id) ?? (x.who.agent ? people.find(q => q.agent === x.who.agent) : undefined) ?? people.find(q => q.name === x.who.name)
-  const err = c ? D.sendCommand(c.id, `⏰ 排班：${x.text}`, now) : '不在線，沒送出'
-  if (c) x.who = { id: c.id, agent: c.agent, name: c.name }
+  let matches = people.filter(q => q.id === x.who.id)
+  if (!matches.length && x.who.agent) matches = people.filter(q => q.agent === x.who.agent)
+  if (!matches.length) matches = people.filter(q => q.name === x.who.name && (!x.who.agent || !q.agent || q.agent === x.who.agent))
+  const c = matches.length === 1 ? matches[0] : undefined
+  const err = c ? D.sendCommand(c.id, `⏰ 排班：${x.text}`, now)
+    : matches.length ? '有多位同名成員，沒送出' : '不在線，沒送出'
+  if (c && !err) x.who = { id: c.id, agent: c.agent ?? x.who.agent, name: c.name }
   x.last = { day: dayOf(now), at: now, ok: !err, msg: err ?? '已交代' }
   saveShifts(list)
-  return err ? `${x.who.name}：${err}` : `已交代 ${x.who.name}`
+  return { ok: !err, text: err ? `${x.who.name}：${err}` : `已交代 ${x.who.name}` }
 }
 /** 伺服器開著時每 20 秒看一次排班（只在 import.meta.main 時由 server.ts 叫，測試不會跑） */
 export function startShiftClock() {
@@ -1565,15 +1551,29 @@ export const stuckView =() => [...stuck.values()].map(s => ({ ...s, options: s.o
 // 對不上（畫面換了、那個選項不見了）就不送
 type ParsedOpt = StuckOpt & { keys: string[] }
 const BOX = /^\s*[│┃║]|[\s│┃║]+$/g
-/** 沒有編號的選項清單：游標行「> 文字」連同上下緊鄰、縮排兩格以上的行（提示行 ↑/↓ 不算） */
+/** 沒有編號的選項清單：游標行「> 文字」「❯ 文字」「› 文字」連同上下緊鄰、縮排兩格以上的行（提示行 ↑/↓、Esc、Enter 不算）。
+ *  agy（0.65.0）用 >；Claude Code 2.1.332 的信任畫面改成沒編號、游標 ❯、一開始停在「No, exit」（0.66.3） */
+const CURSOR_LINE = /^\s*[❯›>]\s+\S/
+/** 沒編號清單最多幾項（0.66.4）：太長的多半是把一段文字誤認成清單，超過就不拆選項，只留取消 */
+export const UNNUMBERED_MAX = 9
 function unnumbered(lines: string[]): { label: string; cur: boolean }[] {
-  const i = lines.findIndex(l => /^\s*>\s+\S/.test(l))
+  // 0.66.4：從最下面往上找游標行。確認清單在畫面最下面，上面捲上去的舊內容（例如之前的「> 提示」）不算
+  const i = lines.findLastIndex(l => CURSOR_LINE.test(l))
   if (i < 0) return []
-  const opt = (l: string) => /^\s{2,}\S/.test(l) && !/↑\/↓|esc to|enter /i.test(l) && l.trim().length <= 80
+  // 0.66.4：選項的文字要跟游標那行的文字對齊（同一欄起頭），游標上下縮排不同的說明行不算選項
+  const col = /^\s*[❯›>]\s+/.exec(lines[i])![0].length
+  // 結尾是「:」「：」「?」「？」的是標題或問句（例如「Choose carefully:」），不當選項（0.66.4：它緊貼清單時會多出一顆往上繞圈的假選項）
+  const opt = (l: string) => /^\s{2,}\S/.test(l) && l.search(/\S/) === col && !/↑\/↓|esc to|enter /i.test(l) && l.trim().length <= 80 && !/[:：?？]\s*$/.test(l)
   let a = i, b = i
   while (a > 0 && opt(lines[a - 1])) a--
   while (b < lines.length - 1 && opt(lines[b + 1])) b++
-  return lines.slice(a, b + 1).map((l, k) => ({ label: l.replace(/^\s*>?\s*/, '').trim(), cur: a + k === i }))
+  // 上邊界要確定（0.66.4）：清單最上面那項的上一行要是空行、畫面頂端、標題（結尾 : 或 ?），或縮排比選項少的行。
+  // 不是的話（例如緊貼著一段縮排更多、或超過 80 字的同欄文字）就分不出哪裡開始，不給選項
+  if (a > 0) {
+    const up = lines[a - 1]
+    if (up.trim() && !/[:：?？]\s*$/.test(up) && up.search(/\S/) >= col) return []
+  }
+  return lines.slice(a, b + 1).map((l, k) => ({ label: l.replace(/^\s*[❯›>]?\s*/, '').trim(), cur: a + k === i }))
 }
 /** 從畫面解析可以按的選項：最後一段 1. 2. 3. 編號清單（游標 ❯／› 所在＝目前選的那項）；沒有編號清單時看 (y/n)；有 Esc 提示加「取消」 */
 export function stuckOptions(screen: string): ParsedOpt[] {
@@ -1593,17 +1593,27 @@ export function stuckOptions(screen: string): ParsedOpt[] {
       const d = o.n - 1 - cur
       out.push({ id: `n${o.n}`, label: `${o.n}. ${o.label}`, keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] })
     }
-  } else if (/↑\/↓ Navigate/.test(screen) && unnumbered(lines).length >= 2) {
-    // agy（0.65.0）：沒有編號的清單（「> Yes, I trust this folder」「  No, exit」＋「↑/↓ Navigate」），游標行是 >
+  } else if (/↑\/↓ Navigate|enter to confirm/i.test(screen) && unnumbered(lines).length >= 2) {
+    // 沒有編號的清單，每個選項給自己的按鍵（方向鍵移過去＋Enter）：
+    // agy（0.65.0）「> Yes, I trust this folder」「  No, exit」＋「↑/↓ Navigate」；
+    // Claude Code 2.1.332 信任畫面（0.66.3）「❯ No, exit」「  Yes, I trust this folder」＋「Enter to confirm · Esc to cancel」，
+    // 原本掉進下面「確認（Enter）」那一支，只送 Enter＝選到 No、新人直接關掉。
+    // 0.66.4：超過 UNNUMBERED_MAX 項多半是認錯（把一段文字當成清單），不給選項，只留下面的取消
     const opts = unnumbered(lines), cur = Math.max(0, opts.findIndex(o => o.cur))
-    opts.forEach((o, i) => { const d = i - cur; out.push({ id: `u${i + 1}`, label: o.label, keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] }) })
+    if (opts.length <= UNNUMBERED_MAX) opts.forEach((o, i) => { const d = i - cur; out.push({ id: `u${i + 1}`, label: o.label, keys: [...Array(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter'] }) })
   } else if (/\((y|Y)\/(n|N)\)|\[(y|Y)\/(n|N)\]/.test(screen)) {
     out.push({ id: 'y', label: '是（y）', keys: ['y', 'Enter'] }, { id: 'n', label: '否（n）', keys: ['n', 'Enter'] })
-  } else if (/enter to (confirm|continue)|press enter/i.test(screen)) {
+  } else if (/enter to (confirm|continue)|press enter/i.test(screen) && !lines.some(l => CURSOR_LINE.test(l))) {
+    // 只有在畫面上沒有游標清單時才給單獨的 Enter：有「❯ …」卻沒認出選項的，Enter 會選到游標停的那項（可能是 No、exit），寧可不給按鈕（0.66.3）
     out.push({ id: 'enter', label: '確認（Enter）', keys: ['Enter'] })
   }
   if (/esc(ape)? (to )?(cancel|exit|go back|skip)/i.test(screen)) out.push({ id: 'esc', label: '取消（Esc）', keys: ['Escape'] })
   return out
+}
+
+/** 畫面上游標停的那一項的文字（編號清單、沒編號清單；認不出回 undefined）：選項裡只要按 Enter 的那項就是游標所在 */
+function cursorLabel(screen: string): string | undefined {
+  return stuckOptions(screen).find(x => /^[nu]\d/.test(x.id) && x.keys.length === 1)?.label
 }
 
 export type StuckIO = { capture: (s: string) => string; send: (s: string, key: string) => boolean; sleep: (ms: number) => Promise<void> }
@@ -1627,7 +1637,18 @@ export async function pressStuck(id: string, opt: string, io: StuckIO = realIO, 
   }
   const why = refuse?.(now)
   if (why) return { ok: false, text: why }
-  for (const k of o.keys) { if (!io.send(s.session, k)) return { ok: false, text: tmuxReadonly() ? READONLY_TEXT : '按鍵送不過去（tmux 失敗）' }; await io.sleep(80) }
+  const fail = () => ({ ok: false, text: tmuxReadonly() ? READONLY_TEXT : '按鍵送不過去（tmux 失敗）' })
+  const moves = o.keys.slice(0, -1), last = o.keys[o.keys.length - 1]
+  for (const k of moves) { if (!io.send(s.session, k)) return fail(); await io.sleep(80) }
+  if (moves.some(k => k === 'Up' || k === 'Down')) {
+    // 0.66.4：方向鍵移完先重抓畫面，游標真的停在要選的那項才按 Enter。清單認錯（多認了一行假選項）時，
+    // 往上會繞到最下面（可能是 Yes）→ 游標對不上就不按，寧可要人到電腦上看
+    await io.sleep(250)
+    const at = cursorLabel(io.capture(s.session))
+    if (at !== o.label) return { ok: false, text: `移了游標，但停在「${at ?? '認不出來'}」不是「${o.label}」，沒有按 Enter；請到電腦上 tmux attach -t ${s.session} 看` }
+  }
+  if (!io.send(s.session, last)) return fail()
+  await io.sleep(80)
   await io.sleep(1500)
   const after = io.capture(s.session), t2 = stuckTitle(after)
   if (!t2) { stuck.delete(s.session); return { ok: true, text: `✅ 替 ${s.name} 按了「${o.label}」，確認畫面已經離開` } }
@@ -1709,21 +1730,6 @@ export function modeOf(id: string, p: { sessionId: string; pane?: string }, now 
   return { effort, perm, permCtl: !!p.pane, ...(effSwitching.get(id) ? { effortSwitching: effSwitching.get(id)!.v } : {}) }
 }
 
-/** /effort、/model 會順手改「新對話的預設」：記下 settings.json 那幾欄，5 秒後改回（同 setModel 的做法） */
-function restoreSettingsLater(configDir: string, keys: string[]) {
-  const f = join(configDir, 'settings.json')
-  let before: Record<string, unknown>
-  try { const j = JSON.parse(readFileSync(f, 'utf8')); before = Object.fromEntries(keys.map(k => [k, j[k]])) } catch { return }
-  setTimeout(() => {
-    try {
-      const j = JSON.parse(readFileSync(f, 'utf8'))
-      if (keys.every(k => JSON.stringify(j[k]) === JSON.stringify(before[k]))) return
-      for (const k of keys) { if (before[k] === undefined) delete j[k]; else j[k] = before[k] }
-      writeFileSync(f, JSON.stringify(j, null, 2) + '\n')
-    } catch {}
-  }, 5000)
-}
-
 export async function setEffort(id: string, effort: string): Promise<{ ok: boolean; text: string }> {
   if (!has(EFFORTS, effort)) return { ok: false, text: '不認得的投入程度' }
   const p = procOf(id)
@@ -1732,22 +1738,11 @@ export async function setEffort(id: string, effort: string): Promise<{ ok: boole
   if (hrAlive(p.sessionId)) {
     const r = await hrAsk(p.sessionId, { op: 'effort', effort })
     if (!r) return { ok: false, text: '他沒有回應，晚點再試' }
-    // 外掛還是舊版（不認得 effort）：開在 tmux 的退回打 /effort，不然請他重載外掛
-    if (!r.ok && !(p.pane && /不認得的動作/.test(r.msg))) return { ok: false, text: /不認得的動作/.test(r.msg) ? NO_HR : `沒換成：${r.msg}` }
-    if (r.ok) {
-      ctlSet(id, { effort }); effSwitching.set(id, { v: effort, at: Date.now() })
-      return { ok: true, text: `🎚 ${nameOf(id)} 投入程度換成「${name}」（下一次回覆開始）` }
-    }
+    if (!r.ok) return { ok: false, text: /不認得的動作/.test(r.msg) ? NO_HR : `沒換成：${r.msg}` }
+    ctlSet(id, { effort }); effSwitching.set(id, { v: effort, at: Date.now() })
+    return { ok: true, text: `🎚 ${nameOf(id)} 投入程度換成「${name}」（下一次回覆開始）` }
   }
-  if (!p.pane) return { ok: false, text: NO_HR }
-  restoreSettingsLater(p.configDir, ['effortLevel', 'modelSettings'])
-  const no = await typeLine(p.pane, `/effort ${effort}`, nameOf(id), 200)
-  if (no) return { ok: false, text: no }
-  await Bun.sleep(1200)
-  // 看最底下幾行有沒有「換成這一級」的新訊息（審查第 11 項：不要讀到畫面上舊的成功訊息）
-  const ok = new RegExp(`Set effort level to ${effort}\\b`, 'i').test(tmux('capture-pane', '-p', '-t', p.pane).stdout.toString().split('\n').slice(-15).join('\n'))
-  ctlSet(id, { effort })
-  return ok ? { ok: true, text: `🎚 ${nameOf(id)} 投入程度換成「${name}」` } : { ok: false, text: '送了 /effort，但畫面上沒看到換好（可能正在忙），晚點再看一次' }
+  return { ok: false, text: NO_HR }
 }
 
 export async function setPerm(id: string, perm: string, sleep = (ms: number) => Bun.sleep(ms)): Promise<{ ok: boolean; text: string }> {
@@ -1842,11 +1837,12 @@ export type Cap = { src: 'tmux' | 'app' | 'terminal' | 'other' | 'unknown'; can:
 const capUnknown: Cap = { src: 'unknown', can: { model: false, effort: false, perm: false, key: false, fire: false }, why: { all: '還判斷不出開在哪，先不能從手機操作' } }
 function claudeCap(p: { app: boolean; pane?: string }, alive: boolean): Cap {
   const src = p.pane ? 'tmux' : p.app ? 'app' : 'terminal'
-  const reach = !!p.pane || alive // 外掛在線（新版）或開在 tmux：換智力、投入程度、打斷都行
+  const reach = !!p.pane || alive
   const why: Cap['why'] = {}
   if (!reach) why.all = NO_HR
+  if (!alive) why.model = why.effort = NO_HR
   if (!p.pane) why.perm = p.app ? 'App 開的 Claude 要在 App 裡切模式' : '不是從手機招聘、開在電腦背景的，沒辦法替它切模式（外掛沒有切模式的方法）'
-  return { src, can: { model: reach, effort: reach, perm: !!p.pane, key: reach, fire: true }, why }
+  return { src, can: { model: alive, effort: alive, perm: !!p.pane, key: reach, fire: true }, why }
 }
 /** Codex：只有開在 tmux（不是 App 的共用程序）的能操作 */
 export function codexCap(id: string): Cap {

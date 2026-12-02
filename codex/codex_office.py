@@ -44,7 +44,8 @@ def status_file(sid: str) -> Path:
 
 def load(p: Path) -> dict:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        value = json.loads(p.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
     except Exception:
         return {}
 
@@ -499,7 +500,7 @@ def sync_cli() -> None:
         pass
 
 
-WATCH_VER = "2"  # 看守的版本（0.63.21，複驗第 10 項）：watch.pid 寫「pid 版本」；舊版只寫 pid、沒有自退，hook 看到就換掉它
+WATCH_VER = "3"  # 看守的版本（0.63.21；0.67.2 升 3：讓開著的舊看守換成 0.67.1 修過心跳的新版）：watch.pid 寫「pid 版本」；舊版只寫 pid、沒有自退，hook 看到就換掉它
 
 
 def ensure_watch() -> None:
@@ -736,6 +737,50 @@ def compact_note(s: dict) -> str:
             "(做完／卡在／下一步) and pick up from 下一步. If the file does not exist yet, write one entry now.")
 
 
+# ---------------------------------------------------------------- office_ask（0.67.0）：「摘要＋一個問題＋1～3 顆按鈕」放到辦公室（同 hooks/register.tsx askPlan）
+
+ASKS = HOME / ".claude" / "pixel-office" / "asks"
+ASK_MAX = {"summary": 300, "question": 120, "option": 20, "options": 3}
+ASK_TOOL = {"name": "office_ask",
+            "description": "Post a question for the user on the pixel office (phone and desktop panel) as a card with buttons. Call it at the end of a turn "
+                           "when you need the user to decide something before you can go on: summary = two or three sentences on what you did and where you "
+                           "are stuck; question = one question; options = 1-3 short answers (max 20 characters each), your recommendation first. Then end "
+                           "your turn: the user taps a button (its label comes back as their next message) or types something else. Not for reporting that "
+                           "work is done, not for permission prompts. Write the question in your reply too.",
+            "inputSchema": {"type": "object", "properties": {
+                "summary": {"type": "string"}, "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3}}, "required": ["question", "options"]}}
+
+
+def ask_card(a: dict, now: int) -> dict:
+    """驗參數、組卡片；不對就 ValueError（訊息給模型看）"""
+    one = lambda x: re.sub(r"\s+", " ", x).strip() if isinstance(x, str) else ""
+    q = one(a.get("question"))
+    summary = re.sub(r"\n{3,}", "\n\n", a.get("summary").strip()) if isinstance(a.get("summary"), str) else ""
+    raw = a.get("options") if isinstance(a.get("options"), list) else []
+    opts = list(dict.fromkeys(o for o in (one(x) for x in raw) if o))
+    if not q:
+        raise ValueError("question is required: one question for the user, ending with a question mark.")
+    if len(q) > ASK_MAX["question"]:
+        raise ValueError(f"question is too long ({len(q)} > {ASK_MAX['question']} characters): ask one short question; put the background in summary.")
+    if len(summary) > ASK_MAX["summary"]:
+        raise ValueError(f"summary is too long ({len(summary)} > {ASK_MAX['summary']} characters): two or three sentences.")
+    if not 1 <= len(opts) <= ASK_MAX["options"] or len(raw) > ASK_MAX["options"]:
+        raise ValueError(f"options: give 1 to {ASK_MAX['options']} short answers (the first is your recommendation); the user can still type anything else.")
+    for o in opts:
+        if len(o) > ASK_MAX["option"]:
+            raise ValueError(f"option \"{o[:30]}…\" is too long (max {ASK_MAX['option']} characters): each option is a button label.")
+    return {"askId": f"{now:x}{uuid.uuid4().hex[:6]}", "summary": summary, "question": q, "options": opts, "at": now}
+
+
+def tool_ask(sid: str, a: dict) -> str:
+    card = ask_card(a, now_ms())
+    ASKS.mkdir(parents=True, exist_ok=True)
+    save(ASKS / f"codex-{sid}.json", card)
+    return ("The question is on the pixel office (phone and panel) with buttons. End your turn now; the user's answer arrives as their "
+            "next message (a button sends its label as text).")
+
+
 NAME_OK = re.compile(r"^[A-Za-z0-9]{1,12}$")
 TOOLS = [
     {"name": "office_profile",
@@ -750,6 +795,7 @@ TOOLS = [
     {"name": "office_send",
      "description": "Send a message to another session in the pixel office (Claude Code, agy or another Codex). to: the 'Send to' value from office_roster (a name that fits more than one person is refused).",
      "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}, "text": {"type": "string"}}, "required": ["to", "text"]}},
+    ASK_TOOL,
 ]
 
 
@@ -947,7 +993,7 @@ def mcp() -> None:
                 save(DATA / "payloads" / "mcp.json", {"meta": params.get("_meta"), "env": sorted(k for k in os.environ if "CODEX" in k.upper()), "cwd": os.getcwd()})
             except Exception:
                 pass
-            if name not in ("office_profile", "office_roster", "office_send", "office_takeover"):
+            if name not in ("office_profile", "office_roster", "office_send", "office_takeover", "office_ask"):
                 reply(mid, error={"code": -32602, "message": f"No such tool: {name}"})
                 continue
             try:
@@ -955,7 +1001,7 @@ def mcp() -> None:
                     text = tool_roster()
                 else:
                     sid = caller(params)
-                    text = {"office_profile": tool_profile, "office_send": tool_send, "office_takeover": tool_takeover}[name](sid, args)
+                    text = {"office_profile": tool_profile, "office_send": tool_send, "office_takeover": tool_takeover, "office_ask": tool_ask}[name](sid, args)
                 reply(mid, {"content": [{"type": "text", "text": text}]})
             except Exception as e:
                 reply(mid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
@@ -1006,6 +1052,7 @@ def hook(event: str) -> None:
                 # 壓縮完：提示重讀自己的檢查點（0.63.6）。SessionStart 的輸出會進上下文（審查第 6 項：官方確認），只提示這一次
                 out = compact_note(s)
             if event == "UserPromptSubmit":
+                (ASKS / f"codex-{sid}.json").unlink(missing_ok=True)  # 0.67.0：使用者回了（打字或手機傳話排進來）：問題卡收掉
                 s.pop("cpAfterCompact", None)  # 舊版留下的
                 out = "\n\n".join(x for x in (takeover_hint(str(d.get("prompt") or "")), take_mail(sid), cp_note(s)) if x)  # 純文字 stdout 會當成這一輪的額外上下文；prompt 只比對、不存
             if event == "PostToolUse" and s.get("cpFile") and "office_" not in tool:  # 接手、登記、報到不算做事
@@ -1048,6 +1095,23 @@ def hook(event: str) -> None:
 
 # ---------------------------------------------------------------- 看守
 
+def watch_records():
+    """Only a malformed member is skipped when reading heartbeat data."""
+    for path in SESSIONS.glob("codex-*.json"):
+        record = load(path)
+        if not isinstance(record, dict) or not record:
+            continue
+        try:
+            pid = int(record.get("pid") or 0)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not 0 <= pid <= 2**31 - 1:
+            continue
+        if any(not isinstance(record.get(key, 0), (int, float)) for key in ("lastHook", "updatedAt", "since")):
+            continue
+        yield path, record, pid
+
+
 def watch() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     pidf = DATA / "watch.pid"
@@ -1073,24 +1137,20 @@ def watch() -> None:
             # 同一個程序最近一次 hook 的時間（複驗第 9 項）：/new、fork 後同一個 Codex 程序換了 thread，舊的那筆放了鎖、
             # 程序卻還活著，原本會一直算在線
             newest: dict = {}
-            for q in SESSIONS.glob("codex-*.json"):
-                t = load(q)
-                if t and not t.get("left") and t.get("pid"):
-                    newest[int(t["pid"])] = max(newest.get(int(t["pid"]), 0), int(t.get("lastHook") or 0))
-            for p in SESSIONS.glob("codex-*.json"):
-                s = load(p)
-                if not s:
-                    continue
+            for _, t, pid in watch_records():
+                if not t.get("left") and pid:
+                    newest[pid] = max(newest.get(pid, 0), t.get("lastHook", 0))
+            for p, s, pid in watch_records():
                 if s.get("left"):
                     # 以鎖為準（2026-11-23）：被標離開、但對話的寫入鎖還握著（Desktop 開著、只是很久沒 hook 事件）→ 叫回來；
                     # Codex 自己送 SessionEnd 結束的（ended）不叫
                     if not s.get("ended") and writer_locked(str(s.get("id", ""))[len("codex-"):], str(s.get("codexHome") or "")) is True:
+                        previous_update = s.get("updatedAt")
                         s.update(left=False, updatedAt=now_ms(), lastHook=now_ms())
-                        save_if(p, s, s.get("owner"))
+                        save_if(p, s, s.get("owner"), previous_update)
                         live += 1
                     continue
                 was = s.get("updatedAt")
-                pid = int(s.get("pid") or 0)
                 held = writer_locked(str(s.get("id", ""))[len("codex-"):], str(s.get("codexHome") or ""))
                 quiet = now_ms() - s.get("lastHook", s.get("updatedAt", 0))
                 # 每輪重新判斷是不是共用的 App 程序（舊版寫的狀態檔 shared 可能是錯的）；共用的：只要鎖放了就當關了（2026-11-23）
@@ -1099,7 +1159,7 @@ def watch() -> None:
                 shared = shared_now.get(pid, bool(s.get("shared")))
                 if shared != bool(s.get("shared")):
                     s["shared"] = shared
-                replaced = pid and int(s.get("lastHook") or 0) < newest.get(pid, 0)  # 同一個程序已經換到別的 thread
+                replaced = pid and (s.get("lastHook") or 0) < newest.get(pid, 0)  # 同一個程序已經換到別的 thread
                 if held is False and quiet > STALE_MS and (shared or replaced or not (pid and alive(pid))):
                     s["left"] = True  # 對話關了：Codex 放掉了它的寫入鎖（剛開的對話給 20 秒拿鎖）
                 elif held is None and shared and quiet > SHARED_IDLE_MS:

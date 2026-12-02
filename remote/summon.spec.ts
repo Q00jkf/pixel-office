@@ -1,8 +1,8 @@
 // bun test remote/summon.spec.ts：手機叫角色、開專案（設計 windows-hire 4.）。cards.py、open_role.py 換成假的；
 // 只收清單裡有的代號、手機拿不到卡的路徑、已在線不開
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _setOpenRoleRun } from './hr'
 import { _setCardsRun, cardCode, memberCards, projectCards, summonAt } from './server'
@@ -71,4 +71,36 @@ test('0.64.2 叫到協作桌：桌號不對、桌子不存在都不開（走招�
     if (prev === undefined) delete process.env.PO_PORT; else process.env.PO_PORT = prev
     rmSync(join(require('node:os').homedir(), '.claude', 'pixel-office', 'office-8799.json'), { force: true })
   }
+})
+
+test('0.67.4 /summon 開成功就記招聘紀錄（跟 /hire 對齊）：金鑰沒指定模式記 default、手機記 auto；沒開成不記', async () => {
+  const { summonRecord, _resetStore } = await import('./server')
+  const { parseStore } = await import('../hooks/officeV2')
+  const PORT = '8797', prev = process.env.PO_PORT, file = join(homedir(), '.claude', 'pixel-office', `office-${PORT}.json`)
+  process.env.PO_PORT = PORT; _resetStore()
+  try {
+    summonRecord({ ok: true, sid: 'po-summon-rec-1' }, { kind: 'project', code: 'x', perm: 'default' }, 'key', 1000)
+    summonRecord({ ok: true, sid: 'po-summon-rec-2' }, { kind: 'project', code: 'x' }, 'jwt', 1000)
+    summonRecord({ ok: false, sid: 'po-summon-rec-3' }, { kind: 'project', code: 'x', perm: 'auto' }, 'key', 1000)
+    summonRecord({ ok: true, sid: 'po-summon-rec-4' }, { kind: 'project', code: 'x', perm: 'auto' }, 'key', 1000)
+    const H = parseStore(readFileSync(file, 'utf8')).hired ?? {}
+    expect(H['po-summon-rec-1']).toEqual({ via: 'key', perm: 'default', at: 1000 })
+    expect(H['po-summon-rec-2']).toEqual({ via: 'jwt', perm: 'auto', at: 1000 })
+    expect(H['po-summon-rec-3']).toBeUndefined()
+    expect(H['po-summon-rec-4']).toEqual({ via: 'key', perm: 'auto', at: 1000 })
+  } finally { process.env.PO_PORT = prev; _resetStore(); rmSync(file, { force: true }) }
+})
+
+test('0.67.4 GET /projects.json（帶金鑰）：每張卡只有代號、名字、說明、分組（沒人在線時沒有 online 欄位），沒有路徑', async () => {
+  const { handle, _setGatePatch } = await import('./server')
+  const TK = 'a1'.repeat(32)
+  _setGatePatch({ dev: true, key: TK, anyHost: true })
+  try {
+    const j = await handle(new Request('http://127.0.0.1/projects.json', { headers: { 'x-po-key': TK } })).then(r => r.json() as any)
+    expect(j.ok).toBe(true)
+    const c = j.cards.find((x: any) => x.name === 'po-summon-測試主管')
+    expect(c).toMatchObject({ code: cardCode(CARD), name: 'po-summon-測試主管', desc: '管一切', group: 'demo' })
+    expect(c.online).toBeUndefined()
+    expect(JSON.stringify(j)).not.toContain(dir)
+  } finally { _setGatePatch(undefined) }
 })

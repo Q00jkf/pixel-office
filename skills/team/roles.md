@@ -102,6 +102,12 @@ reports_to: <範圍>主管        # 例 willy主管，不能只寫「主管」�
    在 Claude Desktop 裡也一樣用 `open_role.py`：一個對話一個獨立視窗，不用 Desktop 的 `start_session`（使用者 2026-11-26）。
 4. **沒卡 → 問使用者**：照 §1 建卡（要核可），或這次只開一個臨時 session（`--role <名稱> --dir <資料夾>`）。不自己編職責、不用相近的名字另開一個。
 
+**要開某個專案的主管**（使用者說「開 <專案> 的主管」「開專案」，0.67.4）：用 `mcp__pixel-office__office_project`，不用自己找卡、組 `open_role.py`。
+- `action=list`：列出有主管卡的專案、每張卡的名字、代號、說明，已經在線的會寫是誰（在線的就傳話，不開）。
+- `action=open`，給 `project`＋`role`（list 上的專案名、卡名），或給 `code`。
+- 模式（`perm`）沒給就是手動（`default`），可給 `plan`、`read-only`、`auto`；`acceptEdits`、`bypassPermissions` 不收（要使用者在手機上開）。模型（`model`）沒給是 opus。
+- 開好會掛在辦公室，跟手機「開專案」一樣（不加 `--remote-control`）。Codex、agy 沒有這個工具，改用 SKILL.md「本機呼叫辦公室伺服器」的 `/projects.json`、`/summon`。
+
 開人多花的 token 是使用者的成本：使用者說了「叫／開」才開，只是「找」就先問。
 `open_role.py` 會擋一層：同名或同職稱已在線 → STOP（exit 3；真要第二個加 `--force`）；名字沒卡但有相近的卡、`--dir` 跟卡的啟動位置不同 → 印 Note。看到 Note 先回第 2 步。
 

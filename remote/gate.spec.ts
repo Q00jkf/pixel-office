@@ -364,3 +364,18 @@ test('0.64.1 browser login through handle(): key gets a link, /login sets the co
     expect((await r.json() as any).text).toBe(HIRE_PERM_TEXT)
   }
 })
+
+test('demo dispatch and access logging share the action body with the handler', async () => {
+  const key = 'c'.repeat(64)
+  _setGatePatch({ key, dev: true, anyHost: true, log: join(dir, 'body.jsonl') })
+  for (const headers of [{ 'x-po-key': key }, {}]) {
+    const req = new Request('http://127.0.0.1:8767/stuck', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ demo: 0, label: '繼續' }),
+    })
+    req.clone = () => { throw new Error('unexpected second consumer') }
+    const result = await handle(req)
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ ok: true })
+  }
+})

@@ -353,6 +353,8 @@ def hook(event: str) -> None:
             p = status_file(cid)
             s = load(p)
             used = apply_preset(s, cid)
+            if event == "PreInvocation" or (event == "Stop" and out.get("decision") != "continue"):  # 帶著同事的回信續跑＝同一輪，不算結束
+                ask_turn(cid, event)
             if event == "PreInvocation":
                 note = cp_note(s)
                 if note:
@@ -474,6 +476,65 @@ def cp_note(s: dict) -> str:
     return ""
 
 
+# ---------------------------------------------------------------- office_ask（0.67.0）：「摘要＋一個問題＋1～3 顆按鈕」放到辦公室（同 hooks/register.tsx askPlan）
+
+ASKS = HOME / ".claude" / "pixel-office" / "asks"
+ASK_MAX = {"summary": 300, "question": 120, "option": 20, "options": 3}
+ASK_TOOL = {"name": "office_ask",
+            "description": "Post a question for the user on the pixel office (phone and desktop panel) as a card with buttons. Call it at the end of a turn "
+                           "when you need the user to decide something before you can go on: summary = two or three sentences on what you did and where you "
+                           "are stuck; question = one question; options = 1-3 short answers (max 20 characters each), your recommendation first. Then end "
+                           "your turn: the user taps a button (its label comes back as their next message) or types something else. Not for reporting that "
+                           "work is done, not for permission prompts. Write the question in your reply too.",
+            "inputSchema": {"type": "object", "properties": {
+                "summary": {"type": "string"}, "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3}}, "required": ["question", "options"]}}
+
+
+def ask_card(a: dict, now: int) -> dict:
+    """驗參數、組卡片；不對就 ValueError（訊息給模型看）"""
+    one = lambda x: re.sub(r"\s+", " ", x).strip() if isinstance(x, str) else ""
+    q = one(a.get("question"))
+    summary = re.sub(r"\n{3,}", "\n\n", a.get("summary").strip()) if isinstance(a.get("summary"), str) else ""
+    raw = a.get("options") if isinstance(a.get("options"), list) else []
+    opts = list(dict.fromkeys(o for o in (one(x) for x in raw) if o))
+    if not q:
+        raise ValueError("question is required: one question for the user, ending with a question mark.")
+    if len(q) > ASK_MAX["question"]:
+        raise ValueError(f"question is too long ({len(q)} > {ASK_MAX['question']} characters): ask one short question; put the background in summary.")
+    if len(summary) > ASK_MAX["summary"]:
+        raise ValueError(f"summary is too long ({len(summary)} > {ASK_MAX['summary']} characters): two or three sentences.")
+    if not 1 <= len(opts) <= ASK_MAX["options"] or len(raw) > ASK_MAX["options"]:
+        raise ValueError(f"options: give 1 to {ASK_MAX['options']} short answers (the first is your recommendation); the user can still type anything else.")
+    for o in opts:
+        if len(o) > ASK_MAX["option"]:
+            raise ValueError(f"option \"{o[:30]}…\" is too long (max {ASK_MAX['option']} characters): each option is a button label.")
+    return {"askId": f"{now:x}{uuid.uuid4().hex[:6]}", "summary": summary, "question": q, "options": opts, "at": now}
+
+
+def ask_turn(cid: str, event: str) -> None:
+    """agy 沒有「使用者送出」的事件（PreInvocation 每次叫模型都有）：一輪結束（Stop）時在卡上記 ended，
+    之後第一個 PreInvocation＝新的一輪（使用者回了、或手機傳話被它收進來）→ 問題卡收掉"""
+    f = ASKS / f"agy-{cid}.json"
+    try:
+        card = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if event == "Stop" and not card.get("ended"):
+        card["ended"] = now_ms()
+        save(f, card)
+    elif event == "PreInvocation" and card.get("ended"):
+        f.unlink(missing_ok=True)
+
+
+def tool_ask(sid: str, a: dict) -> str:
+    card = ask_card(a, now_ms())
+    ASKS.mkdir(parents=True, exist_ok=True)
+    save(ASKS / f"agy-{sid}.json", card)
+    return ("The question is on the pixel office (phone and panel) with buttons. End your turn now; the user's answer arrives as their "
+            "next message (a button sends its label as text).")
+
+
 TOOLS = [
     {"name": "office_profile",
      "description": "Set your nameplate, job title and/or manager in the pixel office (shown to every Claude/agy session). "
@@ -488,6 +549,7 @@ TOOLS = [
      "description": "Send a message to another session in the pixel office (Claude Code or another agy). to: their nameplate or ListAgents name from office_roster. "
                     "After sending, this turn waits up to 90 s for a reply at its end.",
      "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}, "text": {"type": "string"}}, "required": ["to", "text"]}},
+    ASK_TOOL,
 ]
 
 
@@ -585,7 +647,8 @@ def mcp() -> None:
                 if not cid:
                     raise ValueError("No conversation id (_meta has no antigravity.google/conversation_id)")
                 text = {"office_profile": lambda: tool_profile(cid, args), "office_roster": tool_roster,
-                        "office_send": lambda: tool_send(cid, args), "office_takeover": lambda: tool_takeover(cid, args)}[name]()
+                        "office_send": lambda: tool_send(cid, args), "office_takeover": lambda: tool_takeover(cid, args),
+                        "office_ask": lambda: tool_ask(cid, args)}[name]()
                 reply(mid, {"content": [{"type": "text", "text": text}]})
             except KeyError:
                 reply(mid, error={"code": -32602, "message": f"No such tool: {name}"})

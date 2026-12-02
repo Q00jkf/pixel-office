@@ -426,30 +426,17 @@ const { chromium } = require('playwright-core')
     const fit = await p.evaluate(() => { const b = document.querySelector('#hrroom .hr-body'); return b.scrollHeight <= b.clientHeight + 1 })
     ok(fit && await noHScroll(p), '人事室第一層 390×844 一頁看完、沒有橫捲')
     ok(await p.locator('#hrwait .hr-row').count() <= 3, '第一層「等你回覆」最多列 3 位')
-    ok((await p.textContent('#hrroom .hr-ents')).includes('48 位在線'), '第一層「員工」入口寫在線人數')
-    await p.click('#hrroom [data-l2="staff"]'); await p.waitForTimeout(400)
-    ok(await p.isVisible('#hrroom .hr-l2') && !(await p.isVisible('#hrroom .hr-l1')) && (await p.textContent('#hrroom .hr-l2title')) === '員工', '進員工頁（第二層）')
-    // 0.65.4：清單頭像改用 face_<角色>（舊的 <角色>_front 已刪）；0.66.2 人事室改 chibi_<角色>_<24|32|48>，圖載得到
+    // 0.67.2 員工頁拿掉（員工總覽改成關係圖，在頂端）：第一層沒有「員工」入口；協作桌、排班、薪水單、開專案、在 App 裡的 Codex 照舊在第一層
+    const ents = await p.evaluate(() => [...document.querySelectorAll('#hrroom .hr-ents .hr-ent b')].map(b => b.textContent))
+    ok(!ents.some(t => t.startsWith('員工')) && ['協作桌', '開專案', '排班', '薪水單'].every(t => ents.includes(t)) && !(await p.locator('#hrroom [data-l2="staff"], #hrroom .hr-search').count()), '0.67.2 人事室第一層沒有員工頁入口和搜尋；協作桌、排班、薪水單、開專案都在 ' + JSON.stringify(ents))
+    // 0.65.4／0.66.2：人事室頭像用 chibi_<角色>_<24|32|48|144>，圖載得到（員工頁拿掉後看第一層「等你回覆」的列）
     const avs = await p.evaluate(async () => {
       const u = [...document.querySelectorAll('#hrroom .hr-av')].map(e => getComputedStyle(e).backgroundImage)
       const bad = u.filter(x => !/\/v2\/assets\/chibi_(claude|chatgpt|gemini|deepseek)_(24|32|48|144)\.png/.test(x))
       const one = (u[0] || '').match(/url\("?([^")]+)/), ok = one ? (await fetch(one[1])).ok : false
       return { n: u.length, bad: bad.slice(0, 2), ok }
     })
-    ok(avs.n > 0 && !avs.bad.length && avs.ok, `人事室員工頭像用 chibi_*、載得到（${avs.n} 個；不對：${avs.bad.join(',') || '無'}）`)
-    ok(await p.locator('#hrstaff .hr-row').count() === 48, '人事室員工清單 48 人')
-    ok(await p.locator('#hrroom .hr-gh').count() >= 2 && (await p.textContent('#hrroom .hr-gh >> nth=-1')).includes('辦公區'), '員工按位置分組（協作桌各一組、辦公區一組）')
-    const g0 = await p.locator('#hrroom .hr-grp >> nth=0 >> .hr-row').count()
-    await p.locator('#hrroom .hr-gh').first().click(); await p.waitForTimeout(200)
-    ok(await p.locator('#hrstaff .hr-row').count() === 48 - g0 && (await p.evaluate(() => localStorage.getItem('po-hr-fold') || '')).includes('t'), '收合一組，收合狀態存本機')
-    await p.fill('#hrroom .hr-search input', '報價'); await p.waitForTimeout(200)
-    ok(await p.locator('#hrroom .hr-gh').count() === 0 && await p.locator('#hrstaff .hr-row').count() > 0, '搜尋時不管收合，直接列結果')
-    await p.fill('#hrroom .hr-search input', ''); await p.locator('#hrroom .hr-gh').first().click(); await p.waitForTimeout(200)
-    await p.locator('#hrstaff .hr-row').first().click(); await p.waitForTimeout(500)
-    ok(await p.isVisible('#chat') && !(await p.isVisible('#card')), '員工名單點人直接進完整對話')
-    await p.click('#chback'); await p.waitForTimeout(400)
-    await p.click('#hrroom .hr-l2back'); await p.waitForTimeout(400)
-    ok(await p.isVisible('#hrroom .hr-l1'), '員工頁返回第一層')
+    ok(avs.n > 0 && !avs.bad.length && avs.ok, `人事室頭像用 chibi_*、載得到（${avs.n} 個；不對：${avs.bad.join(',') || '無'}）`)
   }
   await p.click('#hrroom [data-q="shift"]'); await p.waitForTimeout(300)
   ok((await p.textContent('#mtitle')).includes('排班'), '人事室開排班')
@@ -648,13 +635,69 @@ const { chromium } = require('playwright-core')
     ok(!('meetings' in s9) && s9.tables.every(t => !('meeting' in t)) && s9.people.every(x => !('meeting' in x)), '/state.json 沒有開會欄位')
     ok(!(await p.locator('#v2ov').textContent()).includes('開會中') && await p.locator('.tplate.meet').count() === 0, '沒有「開會中」的桌牌')
     const ot = s9.tables.find(t => t.team && (t.members || []).some(id => s9.people.find(x => x.id === id)?.role === 'manager'))
-    // 0.66.0 合併公開版 0.64.0：底部「辦公室／關係」分頁；關係頁列出主管與組員（頭像用 face_），切回辦公室
-    await p.click('#v2tabs [data-tab="rel"]'); await p.waitForTimeout(500)
-    const rel = await p.evaluate(() => ({ vis: getComputedStyle(document.getElementById('relroom')).display !== 'none', n: document.querySelectorAll('#relroom .rnode').length, face: [...document.querySelectorAll('#relroom .rav')].every(e => /face_/.test(e.style.backgroundImage)) }))
-    ok(rel.vis && rel.n > 0 && rel.face, `關係分頁打得開、有人、頭像用 face_（${JSON.stringify(rel)}）`)
+    // 0.66.0 合併公開版 0.64.0：關係頁列出主管與組員（頭像用 face_）；0.67.2 起從頂端「關係」開、× 回辦公室（底部分頁列拿掉）
+    ok(await p.locator('#v2tabs, #relbtn').count() === 0 && (await p.locator('#topnav button').allTextContents()).join('|') === '員工總覽|人事室', '0.67.2 頂端兩顆「員工總覽｜人事室」（人事室在最右邊），底部分頁列拿掉了')
+    await p.click('#staffbtn'); await p.waitForTimeout(500)
+    const rel = await p.evaluate(() => ({ vis: getComputedStyle(document.getElementById('relroom')).display !== 'none', n: document.querySelectorAll('#relroom .rnode').length, face: [...document.querySelectorAll('#relroom .rav')].every(e => /face_/.test(e.style.backgroundImage)), head: document.querySelector('#relroom .rhead b').textContent, aria: document.getElementById('relroom').getAttribute('aria-label'), on: document.getElementById('staffbtn').classList.contains('on') }))
+    ok(rel.vis && rel.n > 0 && rel.face && rel.head === '員工總覽' && rel.aria === '員工總覽' && rel.on, `0.67.2 頂端「員工總覽」開關係圖（頁首、aria 叫員工總覽、按鈕亮著），有人、頭像用 face_（${JSON.stringify(rel)}）`)
     if (shots) await p.screenshot({ path: `${shots}/phone-relations.png` })
-    await p.click('#v2tabs [data-tab="office"]'); await p.waitForTimeout(400)
-    ok(await p.evaluate(() => getComputedStyle(document.getElementById('relroom')).display === 'none'), '切回辦公室分頁')
+    ok(await p.evaluate(() => ['v2help', 'v2away'].every(id => { const e = document.getElementById(id); return !e || getComputedStyle(e).display === 'none' })), '0.67.2 員工總覽開著時，辦公室通知列和 Codex 灰卡收起來（不疊在名單上）')
+    {
+      // 0.67.4（開專案移出員工總覽，改給本地 AI 用 office_project）：標題列沒有「開專案」鈕、副標不再寫長按；長按空白不開任何東西（人事室首頁的開專案照舊，上面驗過）
+      const hd = await p.evaluate(() => ({ btn: document.querySelectorAll('#relroom #relproj').length, sub: (document.querySelector('#relroom .rhead small') || {}).textContent }))
+      ok(hd.btn === 0 && hd.sub === '誰在誰底下', '0.67.4 員工總覽標題列沒有「開專案」，副標「誰在誰底下」 ' + JSON.stringify(hd))
+      const box = await p.evaluate(() => { const r = document.querySelector('#relroom .rwrap').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 20 } })
+      await p.mouse.move(box.x, box.y); await p.mouse.down(); await p.waitForTimeout(900); await p.mouse.up(); await p.waitForTimeout(300)
+      ok(!(await p.isVisible('#menu')), '0.67.4 員工總覽長按空白不再開專案')
+    }
+    {
+      // 0.67.3 收合（人多時每位主管底下的人可以收起來）：預設收起；底下有人的列右邊 ▶，收著時寫「底下 N 人…」，有人等你／卡在允許／卡住標橘色；
+      // 按 ▶ 展開（▼），記在本機（po-rel-open），關掉再開還是展開；按主管列其他地方照舊開狀態卡；「沒掛主管」那組也能收
+      await p.evaluate(() => { localStorage.removeItem('po-rel-open') }); await p.click('#relroom .rclose'); await p.waitForTimeout(200); await p.click('#staffbtn'); await p.waitForTimeout(500)
+      const f0 = await p.evaluate(() => { const fs = [...document.querySelectorAll('#relroom .rtree:not(.flat) > li > .rrow > .rfold')]
+        return { n: fs.length, allShut: fs.every(b => b.getAttribute('aria-expanded') === 'false' && b.textContent === '▶'), nested: document.querySelectorAll('#relroom .rtree ul').length,
+          sums: [...document.querySelectorAll('#relroom .rsum')].map(e => e.textContent), alerts: document.querySelectorAll('#relroom .rsum.alert').length, foldAlerts: document.querySelectorAll('#relroom .rfold.alert').length } })
+      ok(f0.n > 0 && f0.allShut && f0.nested === 0 && f0.sums.some(t => /^(⚠ )?底下 \d+ 人/.test(t)), '0.67.3 員工總覽預設收起：每位主管右邊 ▶，底下的人不列出，寫「底下 N 人…」 ' + JSON.stringify(f0.sums.slice(0, 3)))
+      ok(f0.alerts > 0 && f0.foldAlerts > 0 && f0.sums.some(t => t.startsWith('⚠ ') && /位等你|位卡在允許|位卡住/.test(t)), '0.67.3 收著時底下有人等你／卡在允許／卡住：那列和 ▶ 標橘色、寫出來')
+      if (shots) await p.screenshot({ path: `${shots}/phone-rel-folded.png` })
+      const first = await p.evaluate(() => document.querySelector('#relroom .rtree > li > .rrow > .rfold').dataset.fold)
+      await p.click(`#relroom .rfold[data-fold="${first}"]`); await p.waitForTimeout(300)
+      const f1 = await p.evaluate(id => { const b = document.querySelector(`#relroom .rfold[data-fold="${id}"]`), li = b.closest('li')
+        return { exp: b.getAttribute('aria-expanded'), mark: b.textContent, kids: li.querySelectorAll(':scope > ul > li').length, saved: JSON.parse(localStorage.getItem('po-rel-open') || '[]').includes(id), sum: !!li.querySelector(':scope > .rrow .rsum') } }, first)
+      ok(f1.exp === 'true' && f1.mark === '▼' && f1.kids > 0 && f1.saved && !f1.sum, '0.67.3 按 ▶ 展開成 ▼、列出底下的人，記在本機 ' + JSON.stringify(f1))
+      if (shots) await p.screenshot({ path: `${shots}/phone-rel-open.png` })
+      await p.click('#relroom .rclose'); await p.waitForTimeout(200); await p.click('#staffbtn'); await p.waitForTimeout(500)
+      ok(await p.evaluate(id => document.querySelector(`#relroom .rfold[data-fold="${id}"]`).getAttribute('aria-expanded') === 'true', first), '0.67.3 關掉再開，展開的那位還是展開')
+      await p.click(`#relroom .rfold[data-fold="${first}"]`); await p.waitForTimeout(300)
+      ok(await p.evaluate(id => document.querySelector(`#relroom .rfold[data-fold="${id}"]`).getAttribute('aria-expanded') === 'false' && !document.querySelector(`#relroom .rfold[data-fold="${id}"]`).closest('li').querySelector(':scope > ul'), first), '0.67.3 再按一次收起')
+      const lo = await p.evaluate(() => { const b = document.querySelector('#relroom .rfold[data-fold="__loose"]'); return b ? { has: true, shut: b.getAttribute('aria-expanded') === 'false' && !document.querySelector('#relroom .rtree.flat') } : { has: false } })
+      if (lo.has) {
+        await p.click('#relroom .rfold[data-fold="__loose"]'); await p.waitForTimeout(300)
+        ok(lo.shut && await p.locator('#relroom .rtree.flat .rnode').count() > 0, '0.67.3 「沒掛主管」那組預設收起、按了展開')
+        await p.click('#relroom .rfold[data-fold="__loose"]'); await p.waitForTimeout(200)
+      } else log.push('（示意資料沒有「沒掛主管」的人，略過那組收合）')
+      await p.locator('#relroom .rtree > li > .rrow > .rnode').first().click(); await p.waitForTimeout(500)
+      ok(await p.isVisible('#card') || await p.isVisible('#chat'), '0.67.3 按主管列（不是 ▶）照舊開他的卡')
+      await p.evaluate(() => window.PO.show && window.PO.show()); await p.waitForTimeout(300)
+    }
+    await p.click('#relroom .rclose'); await p.waitForTimeout(400)
+    ok(await p.evaluate(() => getComputedStyle(document.getElementById('relroom')).display === 'none' && !document.getElementById('staffbtn').classList.contains('on')), '0.67.2 員工總覽按 × 回辦公室')
+    await p.click('#staffbtn'); await p.waitForTimeout(300)
+    await p.click('#staffbtn'); await p.waitForTimeout(300)
+    ok(await p.evaluate(() => getComputedStyle(document.getElementById('relroom')).display === 'none'), '0.67.2 再按一次「員工總覽」也回辦公室')
+    await p.click('#staffbtn'); await p.waitForTimeout(300)
+    await p.click('#hrbtn'); await p.waitForTimeout(400)
+    ok(await p.evaluate(() => getComputedStyle(document.getElementById('relroom')).display === 'none' && getComputedStyle(document.getElementById('hrroom')).display !== 'none'), '0.67.2 員工總覽開著按「人事室」：關掉員工總覽、開人事室')
+    await p.click('#hrroom .hr-back').catch(() => {}); await p.waitForTimeout(300)
+    // 0.67.2 頂端一行放得下：人數和兩顆按鈕同一列、按鈕字都完整、整頁沒有橫捲（320、360、390 寬）
+    for (const w of [320, 360, 390]) {
+      await p.setViewportSize({ width: w, height: 844 }); await p.waitForTimeout(1500)
+      const hd = await p.evaluate(() => { const c = document.getElementById('count').getBoundingClientRect(), bs = [...document.querySelectorAll('#topnav button')].map(b => b.getBoundingClientRect())
+        return { row: bs.every(b => Math.abs(b.top - bs[0].top) < 2) && Math.abs((c.top + c.bottom) / 2 - (bs[0].top + bs[0].bottom) / 2) < 4, inView: bs.every(b => b.right <= innerWidth + 0.5 && b.left >= 0), fullText: [...document.querySelectorAll('#topnav button')].every(b => b.scrollWidth <= b.clientWidth + 1), countFits: document.getElementById('count').scrollWidth <= document.getElementById('count').clientWidth + 1, text: document.getElementById('count').textContent, noH: document.documentElement.scrollWidth <= innerWidth + 1 } })
+      ok(hd.row && hd.inView && hd.fullText && hd.countFits && hd.noH, `0.67.2 ${w} 寬頂端一行放得下（人數「${hd.text}」）` + JSON.stringify(hd))
+      if (shots) await p.screenshot({ path: `${shots}/phone-top-${w}.png`, clip: { x: 0, y: 0, width: w, height: 120 } })
+    }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(500)
     await p.locator(`.tplate[data-table="${ot.id}"]`).click(); await p.waitForTimeout(300)
     ok(await p.locator('#v2meet, #v2meetend').count() === 0 && !(await p.textContent('#mbody')).includes('開會'), '有主管的桌：桌牌選單沒有「開會」')
     if (shots) await p.screenshot({ path: `${shots}/phone-table-menu.png` })
@@ -776,6 +819,50 @@ const { chromium } = require('playwright-core')
       await ip.evaluate(() => { window.PO.show(window.PO.find('im-codex')); window.PO.__openSub('all') }); await ip.waitForTimeout(300)
       ok(!(await ip.locator('#c2body .agyauto').count()), '0.66.1 不是 agy 本身自動的人：設定頁沒有那行')
       await ip.click('#close2').catch(() => {}); await ip.waitForTimeout(150)
+    }
+    {
+      // 0.67.0 問題卡（office_ask，手機上按鈕回答）：有問題卡、閒著的人算等你（頂端人數、人事室「在問你」＋問題）；
+      // 完整對話下面出卡（摘要、問題、按鈕，第一顆主色）；按了送 /command（按鈕上的字帶問題、ask、label），回了寫「你回了」不再有按鈕；員工卡也有同一張卡
+      const ask = { askId: 'e2eK1', summary: '跑到第 3 份找不到模型。', question: '要改回 SSD 再重跑嗎？', options: ['改回並重跑', '先不要動'], at: Date.now() - 3 * 60e3 }
+      let answered = null
+      const qp = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage()
+      qp.errs = []; qp.on('pageerror', e => qp.errs.push(String(e)))
+      const posts = []
+      await qp.route(/\/state\.json(\?.*)?$/, async r => { const real = await (await fetch(base + '/state.json?demo=6')).json()
+        const ppl = real.people.slice(0, 3).map((x, i) => ({ ...x, id: ['qa-1', 'qa-2', 'qa-3'][i], plate: ['問甲', '問乙', '問丙'][i], kind: undefined, approval: undefined, approvalInfo: undefined, away: false,
+          mode: i === 1 ? 'waiting' : 'idle', reply: { text: '我停在這裡，等你決定。', at: Date.now() - 60e3 },
+          ...(i === 0 ? { ask: answered ? { ...ask, answered } : ask, ...(answered ? {} : { asking: true, modeText: '在問你' }) } : {}) }))
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...real, people: ppl, tables: [] }) }) })
+      await qp.route(/\/chat\.json/, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, sid: 's', start: 0, end: 0, items: [] }) }))
+      await qp.route(/\/command$/, r => { const j = JSON.parse(r.request().postData() || '{}'); posts.push(j); if (j.ask) answered = { text: j.label, at: Date.now() }; r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) }) })
+      await qp.goto(base + '/'); await qp.waitForTimeout(2500)
+      ok((await qp.textContent('#count')).includes('2 位等你'), '0.67.0 有問題卡的閒著的人算進「N 位等你」' + JSON.stringify(await qp.textContent('#count')))
+      await qp.click('#hrbtn'); await qp.waitForTimeout(400)
+      const row = await qp.evaluate(() => { const r = document.querySelector('#hrwait .hr-row[data-id="qa-1"]'); return r ? r.textContent : '' })
+      ok(row.includes('在問你') && row.includes('要改回 SSD 再重跑嗎？'), '0.67.0 人事室「等你回覆」列：寫「在問你」和問題 ' + JSON.stringify(row))
+      await qp.evaluate(() => window.PO.openChat(window.PO.find('qa-1'))); await qp.waitForTimeout(800)
+      const cq = await qp.evaluate(() => { const box = document.getElementById('chask'), bs = [...box.querySelectorAll('[data-qa]')]
+        return { shown: !box.hidden, text: box.textContent, labels: bs.map(b => b.textContent), prim: bs.map(b => b.classList.contains('prim')) } })
+      ok((await qp.textContent('#chmode')) === '在問你', '0.67.0 完整對話的狀態寫「在問你」')
+      ok(cq.shown && cq.text.includes('他在問你') && cq.text.includes('跑到第 3 份找不到模型。') && cq.text.includes('要改回 SSD 再重跑嗎？') && JSON.stringify(cq.labels) === '["改回並重跑","先不要動"]' && JSON.stringify(cq.prim) === '[true,false]',
+        '0.67.0 完整對話下面出問題卡：他在問你、摘要、問題、兩顆按鈕（第一顆主色）')
+      if (shots) await qp.screenshot({ path: `${shots}/ask-chat.png` })
+      await qp.click('#chask [data-qa="0"]'); await qp.waitForTimeout(400)
+      ok(posts.length === 1 && JSON.stringify(posts[0]) === JSON.stringify({ id: 'qa-1', text: '回覆你的問題「要改回 SSD 再重跑嗎？」：改回並重跑', ask: 'e2eK1', label: '改回並重跑' }), '0.67.0 按第一顆：/command 送按鈕上的字（帶問題）、ask、label ' + JSON.stringify(posts[0]))
+      await qp.waitForTimeout(1500)
+      const after = await qp.evaluate(() => ({ text: document.getElementById('chask').textContent, btns: document.querySelectorAll('#chask [data-qa]').length }))
+      ok(after.text.includes('你回了「改回並重跑」') && after.btns === 0, '0.67.0 回了之後：寫「你回了」、沒有按鈕')
+      ok((await qp.textContent('#count')).includes('1 位等你'), '0.67.0 回了就不算等你了')
+      await qp.click('#chback'); await qp.waitForTimeout(300)
+      answered = null; await qp.waitForTimeout(1500)
+      await qp.evaluate(() => window.PO.show(window.PO.find('qa-1'))); await qp.waitForTimeout(500)
+      const rc = await qp.evaluate(() => { const r = document.getElementById('reply'); const mo = r.querySelector('.more'); return { head: (r.querySelector('.head') || {}).textContent, q: (r.querySelector('.nx .q') || {}).textContent, n: r.querySelectorAll('[data-qa]').length, folded: !!r.querySelector('.md.folded'), more: mo && !mo.hidden ? mo.textContent : '', stat: document.getElementById('info').textContent } })
+      ok(rc.head && rc.head.startsWith('他在問你') && rc.q === '要改回 SSD 再重跑嗎？' && rc.n === 2 && rc.folded && rc.more === '▾ 看他完整的回覆' && rc.stat.startsWith('在問你'), '0.67.0 員工卡：他在問你＋問題＋按鈕，完整回覆收起來 ' + JSON.stringify(rc))
+      if (shots) await qp.screenshot({ path: `${shots}/ask-card.png` })
+      await qp.evaluate(() => window.PO.show(window.PO.find('qa-3'))); await qp.waitForTimeout(400)
+      ok(!(await qp.locator('#reply .nx').count()) && (await qp.textContent('#reply .head')).startsWith('最新回覆'), '0.67.0 沒有問題卡的人：員工卡照舊「最新回覆」')
+      ok(!qp.errs.length, '0.67.0 問題卡頁面沒有錯誤 ' + qp.errs.join(' | '))
+      await qp.context().close()
     }
     // 在頁面裡做一張 3000×1000 的 PNG，貼進輸入框（剪貼簿裡的圖）
     const paste = sel => ip.evaluate(async sel => {

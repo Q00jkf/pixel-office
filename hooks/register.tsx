@@ -10,7 +10,7 @@ import { CHAT_KEEP_MS, CHAT_TEXT_MAX, PART_ZH, TASK_KEEP_MS, parseTask, type Par
 import { v2PanelSvg, type V2MenuHit, type V2Opts } from './v2panel'
 import { autoExcluded } from './autoRules'
 import { verWarn } from './pluginVer'
-import { AGY_AUTO_NOTE, AGY_OFF_NOTE, AGY_PY_GONE, agyAutoAny, plateShown, autoBanner, autoOnFor, changeText, newChanges, LINK0, cardLines, chatBudget, tableInfo, fresh as srvFresh, fromState, keyOf, linkAfter, linkBadge, mayCall, mergeChat, panelTarget, urlOf, type ChatItem, type Link, type PanelState, type PanelTarget, type StatePerson, type TableMember } from './serverClient'
+import { askReplyText, waitsForYou, type AskCard, AGY_AUTO_NOTE, AGY_OFF_NOTE, AGY_PY_GONE, agyAutoAny, plateShown, autoBanner, autoOnFor, changeText, newChanges, LINK0, cardLines, chatBudget, tableInfo, fresh as srvFresh, fromState, keyOf, linkAfter, linkBadge, mayCall, mergeChat, panelTarget, urlOf, type ChatItem, type Link, type PanelState, type PanelTarget, type StatePerson, type TableMember } from './serverClient'
 import { hrSessionStart, hrTurnDone, registerHr, reloadIfIdle, setBusyOf } from './hr'
 import { reloadRefused, shouldReload, type ReloadTry } from './selfreload'
 import { APPROVE_LOG_PY, PHONE_LIVE_PY, WAITER_PY } from './waiter'
@@ -477,6 +477,7 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
   }
 
   // 狀態卡（0.64.0）：狀態、最後說的話、傳話、⏸ 打斷、💬 完整對話；卡在允許只給提示＋唯讀選項（電腦面板按允許排 0.64.1）
+  if (replyOpenPid && replyOpenPid !== openCard) replyOpenPid = null // 0.67.0：問題卡下面收著的最後說的話，換人、關卡就收回去
   if (cfgOpenPid && cfgOpenPid !== openCard) cfgOpenPid = null // 0.66.1 測試員第 1 點：卡片關了（×、完整對話、換人）就把「模型與用量」收起，再開是收著的
   if (openCard && surface === 'desktop') {
     const hit = hits.find(h => (h as { what: string }).what === 'person' && (h as { id?: string }).id === openCard)
@@ -516,8 +517,20 @@ function overlay($: EngineInterface, els: Record<string, any>, hits: Hit[], surf
               {sp.approvalInfo.options.map((o, i) => <Button key={`pcard-ap-${i}`} label={o.label} onPress={() => { ask(pid, `替 ${sp.plate} ${o.label}（${sp.approvalInfo?.tool ?? ''}）`, () => panelAct($, '/approve', { id: pid, key: o.key, nonce: sp.approvalInfo!.nonce })); $.ui.invalidate('ui.render') }} />)}
             </Box>
           ) : c.stuck && c.stuck.options.length ? <Text key="pcard-opts" color={MENU_DIM}>{`選項：${c.stuck.options.join('／')}（請到那個視窗或手機上按）`}</Text> : null}
-          {c.reply ? <Text key="pcard-replyh" color={MENU_DIM}>最後說的話</Text> : null}
-          {c.reply ? (Markdown ? <Markdown key="pcard-reply" text={c.reply} /> : <Text key="pcard-reply" color={MENU_TEXT}>{c.reply}</Text>) : null}
+          {/* 0.67.0 問題卡（office_ask）：他在問你＋摘要＋問題＋按鈕（第一顆是建議，前面加 ▶）；最後說的話收起來，按了才看 */}
+          {sp.ask ? (
+            <Box key="pcard-ask" flexDirection="column">
+              <Text key="pcard-askh" bold color={MENU_TEXT}>{sp.ask.answered ? `他問過你・你回了「${sp.ask.answered.text}」` : '他在問你'}</Text>
+              {sp.ask.summary ? <Text key="pcard-asks" color={MENU_DIM} wrap="wrap">{sp.ask.summary}</Text> : null}
+              <Text key="pcard-askq" bold color={MENU_TEXT} wrap="wrap">{sp.ask.question}</Text>
+              {live && !sp.ask.answered && !askSent.has(sp.ask.askId)
+                ? sp.ask.options.map((o, i) => <Button key={`pcard-qa-${i}`} label={i ? o : `▶ ${o}`} onPress={() => void askPress($, pid, sp.ask!, i)} />)
+                : <Text key="pcard-askopts" color={MENU_DIM} wrap="wrap">{`選項：${sp.ask.options.join('／')}${!sp.ask.answered && askSent.has(sp.ask.askId) ? '（送出了，等他收）' : ''}`}</Text>}
+              {c.reply ? <Button key="pcard-replyt" plain label={replyOpenPid === pid ? '▴ 收起他最後說的話' : '▾ 他最後說的話'} onPress={() => { replyOpenPid = replyOpenPid === pid ? null : pid; $.ui.invalidate('ui.render') }} /> : null}
+            </Box>
+          ) : null}
+          {c.reply && (!sp.ask || replyOpenPid === pid) ? <Text key="pcard-replyh" color={MENU_DIM}>最後說的話</Text> : null}
+          {c.reply && (!sp.ask || replyOpenPid === pid) ? (Markdown ? <Markdown key="pcard-reply" text={c.reply} /> : <Text key="pcard-reply" color={MENU_TEXT}>{c.reply}</Text>) : null}
           {live && Input ? (
             <Input key={`pcard-input-${cardInputKey}`} placeholder={`傳話給 ${sp.plate}`} submitLabel="送出" rows={2} onSubmit={async (v: string) => {
               if (cardSending) return
@@ -983,6 +996,8 @@ export const CFG_OLD = '伺服器沒給能不能換（可能太舊），先不�
 let cfgBusy: { pid: string; at: number } | undefined
 /** 0.66.1：狀態卡「模型與用量」那顆按鈕展開著的那個人（null＝收起）；換模型、投入、模式有回應（或逾時）就收起 */
 let cfgOpenPid: string | null = null
+/** 0.67.0：有問題卡時，「他最後說的話」展開著的那個人 */
+let replyOpenPid: string | null = null
 /** 按「確定」時再查一次：人還在、伺服器還說能換、沒有在切換中；不行回原因（確認卡只在畫面上暫存，條件 2） */
 export function cfgRecheck(p: StatePerson | undefined, op: 'model' | 'effort' | 'perm'): string | undefined {
   if (!p) return '這位已經不在線'
@@ -1118,7 +1133,16 @@ async function openChat($: EngineInterface, p: { id: string; plate: string }) {
   await chatPoll($, 'first').catch(() => undefined)
 }
 /** 傳話（/command）、打斷（/key esc）：結果只用短句 toast，不帶別人的對話內容 */
-async function sendTo($: EngineInterface, id: string, text: string): Promise<boolean> {
+/** 問題卡的按鈕（0.67.0）：送按鈕上的字（跟手機一樣帶問題），帶 ask 讓伺服器記「你回了」；按過的同一張卡不再給按（等名冊更新成已回） */
+const askSent = new Set<string>()
+async function askPress($: EngineInterface, pid: string, a: AskCard, i: number) {
+  const label = a.options[i]
+  if (!label || a.answered || askSent.has(a.askId)) return
+  askSent.add(a.askId)
+  $.ui.invalidate('ui.render')
+  if (!(await sendTo($, pid, askReplyText(a, label), { ask: a.askId, label }))) askSent.delete(a.askId)
+}
+async function sendTo($: EngineInterface, id: string, text: string, extra?: Record<string, unknown>): Promise<boolean> {
   const say = (t: string, ok: boolean) => {
     const hhmm = new Date(renderNow || Date.now()).toTimeString().slice(0, 5)
     sendNote = { id, text: `${ok ? '✓' : '✗'} ${t}（${hhmm}）`, ok }
@@ -1128,7 +1152,7 @@ async function sendTo($: EngineInterface, id: string, text: string): Promise<boo
   }
   const t = text.trim()
   if (!t) return say('先寫要傳的話', false)
-  const r = await srvCall($, 'POST', '/command', { id, text: t })
+  const r = await srvCall($, 'POST', '/command', { id, text: t, ...extra })
   if (!r) return say(link.why ?? '連不上伺服器', false)
   if (r.status === 404) return say(FEATURE_NOT_YET, false)
   if (r.status === 202) return say('不確定有沒有送到（逾時），先別重送', false)
@@ -1312,12 +1336,12 @@ export async function sendTableAsk($: EngineInterface, text: string) {
 }
 /** 回覆等你的人：送 /table-reply（一次一位）；送到的標「已回」收到最下面 */
 export const QUICK_REPLIES = ['繼續', '照你建議的'] as const // 跟手機一模一樣（顧問裁示）
-export async function sendTableReply($: EngineInterface, pid: string, text: string) {
+export async function sendTableReply($: EngineInterface, pid: string, text: string, extra?: { ask: string; label: string }) {
   const tp = tablePane
   if (!tp) return
   if (!text.trim()) { tp.note = { text: '✗ 先寫要回的話', ok: false }; $.ui.invalidate('ui.render'); return }
   const since = srvState?.people.find(p => p.id === pid)?.since ?? 0
-  const r = await tableAct($, 'reply', '/table-reply', { table: tp.id, ids: [pid], text })
+  const r = await tableAct($, 'reply', '/table-reply', { table: tp.id, ids: [pid], text, ...extra })
   if (tablePane !== tp || !r?.json?.ok) return
   const sent: string[] = Array.isArray(r.json.sent) ? r.json.sent.filter((x: unknown): x is string => typeof x === 'string') : [pid]
   for (const id of sent) { tp.replied.set(id, since); tp.replyKey.set(id, (tp.replyKey.get(id) ?? 0) + 1) } // 只換回過的那幾位的框，別人打到一半的字不清（測試員 0.65.3 小地方）
@@ -1696,11 +1720,11 @@ function clashNotes(list: Coworker[]): string[] {
 const TITLE_STALE_MS = 30 * 60000 // title 超過這麼久沒更新、又來新指令 = 可能換了工作
 const ERROR_SHOWN_MS = 10 * 60000 // 錯誤摘要在名單上留這麼久
 /** 本外掛版號，＝ .claude-plugin/plugin.json 的 version（升版兩處一起改；測試讀不到 json，沒有自動比對） */
-export const VERSION = '0.66.2'
+export const VERSION = '0.67.4'
 
 // 系統提示那段（英文較省 token；2026-10-31 jacky 裁示從 900 縮到約 340 字元：細節在 skill 與工具說明）
 export const ROLE_SECTION =
-  'Pixel office (a pane drawing every session): ListAgents registers you. Keep your title (max 16 chars) = current task with mcp__pixel-office__office_profile; auto mode -> auto=true; dispatched by a manager -> team=<its ListAgents name>, done -> team=off. Find people: mcp__pixel-office__office_roster; not online, or asked to open/call a role -> skill pixel-office:team roles.md §5 (find the role card first). Multi-session work: skill pixel-office:team.'
+  'Pixel office (a pane drawing every session): ListAgents registers you. Keep your title (max 16 chars) = current task with mcp__pixel-office__office_profile; auto mode -> auto=true; dispatched by a manager -> team=<its ListAgents name>, done -> team=off. Find people: mcp__pixel-office__office_roster; not online, or asked to open/call a role -> skill pixel-office:team roles.md §5 (find the role card first). Multi-session work: skill pixel-office:team. Ending a turn on a decision only the user can make: also call mcp__pixel-office__office_ask (summary, one question, 1-3 short options, recommended first) so the phone shows buttons.'
 // prompt.compose 被別的 mod 跳過時（2026-11-14 實測：Desktop 代管的 session 被 cc-plugin-sec-default 跳過，系統提示沒有這段），
 // 第一則指令改塞進 context 一次。compose 在 submit 之前跑（D1 的通知時間 compose 04:31:22.045、UserPromptSubmit 22.419），有跑過就不塞，不會重複
 let composeSeen = false
@@ -2328,7 +2352,7 @@ async function takeCommand($: EngineInterface, d: string, now: number) {
     // 不 await：排在長回合後面時要等那個回合結束才 resolve，不能卡住每秒的 refresh
     void $.prompt.submit({ text: pend.text, asUser: true }).then(
       // resolve＝那句的回合開始了：自己送的話自己的 prompt.submit 掛點聽不到，狀態在這裡設成工作中（0.63.62：原本手機傳話後一直顯示閒著，做完才跳剛做完）
-      async () => { pend.inFlight = false; await setMode($, 'thinking').catch(() => undefined); await markCmdDone($, pend, await $.clock.now()) },
+      async () => { pend.inFlight = false; await setMode($, 'thinking').catch(() => undefined); await markCmdDone($, pend, await $.clock.now()); await clearAsk($).catch(() => undefined) }, // 0.67.0：手機傳的話送進來了＝回了，問題卡收掉
       async err => {
         pend.inFlight = false
         await $.fs.write(f.replace(/\.json$/, '.err.json'), JSON.stringify({ nonce: c.nonce, at: now, tries: pend.tries, err: String(err).slice(0, 300) })).catch(() => undefined)
@@ -2411,6 +2435,83 @@ export function helperAsk(input: Record<string, unknown>, who: Pick<Coworker, 'i
   const name = typeof input.name === 'string' && input.name.trim() ? [...input.name.replace(/[\x00-\x1f\x7f]/g, '').trim()].slice(0, 20).join('') : undefined
   if (input.kind !== undefined && input.kind !== 'codex-art') return "kind must be 'codex-art' (a Codex image helper) or left out (a Claude helper)."
   return { id: crypto.randomUUID(), from: who.id, agent: who.agent, plate: who.name, reason, task, ...(name ? { name } : {}), ...(input.kind === 'codex-art' ? { kind: 'codex-art' as const } : {}) }
+}
+
+/**
+ * office_project（0.67.4；員工總覽拿掉開專案後，改由這個工具讓本地 AI 開）：本地 AI 列出有主管卡的專案、開某個專案的主管。
+ * 包伺服器現有的 GET /projects.json ＋ POST /summon {kind:'project', code}（帶本機金鑰；閘門跟 /hire 一樣）。
+ * 沒指定模式＝手動（default），只收 default／plan／read-only／auto（跟 /hire 帶金鑰同一套）；不加 --remote-control（照 0.66.5）
+ */
+export const PROJECT_PERMS = ['default', 'plan', 'read-only', 'auto'] as const
+export const PROJECT_MODELS = ['fable', 'opus', 'sonnet', 'haiku'] as const
+export type ProjCard = { code: string; name: string; desc?: string; group: string; managers?: string[]; online?: string; other?: boolean }
+export function projectCardsFrom(j: unknown): ProjCard[] {
+  const cards = (j as { cards?: unknown })?.cards
+  return Array.isArray(cards) ? cards.filter((c: any) => c && typeof c.code === 'string' && typeof c.name === 'string' && typeof c.group === 'string')
+    .map((c: any) => ({ code: c.code, name: c.name, group: c.group, ...(typeof c.desc === 'string' && c.desc ? { desc: c.desc } : {}), ...(Array.isArray(c.managers) ? { managers: c.managers.map(String) } : {}), ...(typeof c.online === 'string' ? { online: c.online } : {}) })) : []
+}
+/** list 給模型看的字：照專案分組；每張卡寫名字、代號、說明、在線的話是誰（不給卡全文、路徑，跟手機同一層） */
+export function projectsText(cards: ProjCard[]): string {
+  if (!cards.length) return 'No project has a manager card yet (projects are found from ~/.claude/office/projects.json and each project\'s collab.md).'
+  const groups = new Map<string, ProjCard[]>()
+  for (const c of cards) groups.set(c.group, [...(groups.get(c.group) ?? []), c])
+  return [`${cards.length} manager card(s) in ${groups.size} project(s). Open one with action=open and project+role (or code).`,
+    ...[...groups].map(([g, l]) => [`\n## ${g}`, ...l.map(c => `- ${c.name} (code ${c.code})${c.desc ? `: ${c.desc}` : ''}${c.online ? ` — already online as ${c.online}; message them instead of opening` : ''}`)].join('\n'))].join('\n')
+}
+/** open 要開哪一張：code 優先；不然用 role（卡名）＋ project（專案名，可省）比對，大小寫不分；找不到、不只一張都回錯誤並列出候選 */
+export function pickProjectCard(cards: ProjCard[], input: Record<string, unknown>): { card: ProjCard } | { error: string } {
+  const code = typeof input.code === 'string' ? input.code.trim() : ''
+  if (code) { const c = cards.find(x => x.code === code); return c ? { card: c } : { error: `No manager card with code ${code}; call action=list for the current codes.` } }
+  const role = typeof input.role === 'string' ? input.role.trim().toLowerCase() : '', proj = typeof input.project === 'string' ? input.project.trim().toLowerCase() : ''
+  if (!role && !proj) return { error: 'open needs role (the card name) and usually project, or a code from action=list.' }
+  let hit = cards.filter(c => (!role || c.name.toLowerCase() === role) && (!proj || c.group.toLowerCase() === proj))
+  if (!hit.length && proj) hit = cards.filter(c => (!role || c.name.toLowerCase() === role) && c.group.toLowerCase().includes(proj))
+  const show = (l: ProjCard[]) => l.slice(0, 8).map(c => `${c.group} / ${c.name} (code ${c.code})`).join('; ')
+  if (!hit.length) return { error: `No manager card matches${role ? ` role "${input.role}"` : ''}${proj ? ` in project "${input.project}"` : ''}. Cards: ${show(cards) || 'none'}.` }
+  if (hit.length > 1) return { error: `More than one card matches; give project too, or use a code: ${show(hit)}.` }
+  return { card: hit[0] }
+}
+/** 開的參數：沒指定模式＝手動；只收四種模式、四種智力 */
+export function projectOpenBody(card: ProjCard, input: Record<string, unknown>): { body: Record<string, unknown> } | { error: string } {
+  const perm = input.perm === undefined || input.perm === null || input.perm === '' ? 'default' : String(input.perm)
+  if (!(PROJECT_PERMS as readonly string[]).includes(perm)) return { error: `perm must be one of ${PROJECT_PERMS.join(', ')} (default when left out); acceptEdits and bypassPermissions are not allowed here — the user can open it from the phone.` }
+  const model = input.model === undefined || input.model === null || input.model === '' ? undefined : String(input.model)
+  if (model !== undefined && !(PROJECT_MODELS as readonly string[]).includes(model)) return { error: `model must be one of ${PROJECT_MODELS.join(', ')} (opus when left out).` }
+  return { body: { kind: 'project', code: card.code, perm, ...(model ? { model } : {}) } }
+}
+export const PROJECT_NO_SERVER = 'The pixel office server did not answer (it may not be running, or this computer has no office key). Nothing was opened.'
+
+/**
+ * office_ask（0.67.0，比照 Claude Desktop 的「下一步」框，讓使用者在手機上按鈕回答）：
+ * 一輪做完、要使用者做決定時，模型呼叫它交「摘要＋一個問題＋1～3 個選項（第一個是建議）」；手機、面板的「等你回覆」照這張卡畫按鈕，
+ * 按了就把按鈕上的字走 /command 傳回來（只是文字，不能替權限詢問按允許）。寫在 <office>/asks/<session>.json；使用者下一句話（電腦打的、手機傳的）就清掉
+ */
+export const ASK_MAX = { summary: 300, question: 120, option: 20, options: 3 } as const
+export type AskCard = { askId: string; summary: string; question: string; options: string[]; at: number }
+export function askPlan(input: Record<string, unknown>, now: number, askId: string): AskCard | { error: string } {
+  const one = (x: unknown) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '')
+  const question = one(input.question), summary = typeof input.summary === 'string' ? input.summary.trim().replace(/\n{3,}/g, '\n\n') : ''
+  const raw = Array.isArray(input.options) ? input.options : []
+  const options = [...new Set(raw.map(one).filter(Boolean))]
+  if (!question) return { error: 'question is required: one question for the user, ending with a question mark.' }
+  if (question.length > ASK_MAX.question) return { error: `question is too long (${question.length} > ${ASK_MAX.question} characters): ask one short question; put the background in summary.` }
+  if (summary.length > ASK_MAX.summary) return { error: `summary is too long (${summary.length} > ${ASK_MAX.summary} characters): two or three sentences.` }
+  if (options.length < 1 || options.length > ASK_MAX.options || raw.length > ASK_MAX.options) return { error: `options: give 1 to ${ASK_MAX.options} short answers (the first is your recommendation); the user can still type anything else.` }
+  const long = options.find(o => o.length > ASK_MAX.option)
+  if (long) return { error: `option "${long.slice(0, 30)}…" is too long (max ${ASK_MAX.option} characters): each option is a button label, the user's reply in their own words.` }
+  return { askId, summary, question, options, at: now }
+}
+export const ASK_DONE = 'The question is on the pixel office (phone and panel) with buttons. End your turn now; the user\'s answer arrives as their next message (a button sends its label as text).'
+export const ASK_NOT_IN_OFFICE = 'This session is not in the pixel office yet (call ListAgents once to register), so the question was not posted. Ask it in your reply instead.'
+const askFile = (sessionsDir: string, sid: string) => `${officeRoot(sessionsDir)}/asks/${sid}.json`
+/** 使用者回了（電腦上打字、手機傳話送進來）：清掉這位的問題卡（$.fs 沒有刪檔：寫成 cleared，伺服器當沒有） */
+async function clearAsk($: EngineInterface) {
+  if (me.id === 'me' || me.oneshot) return
+  const f = askFile(await sharedDir($), me.id)
+  if (!(await $.fs.exists(f).catch(() => false))) return
+  const raw = await $.fs.read(f).catch(() => '')
+  if (typeof raw === 'string' && raw.includes('"cleared"')) return
+  await $.fs.write(f, JSON.stringify({ cleared: await $.clock.now() })).catch(() => undefined)
 }
 
 /**
@@ -2871,6 +2972,37 @@ export const register: Register = on => {
       },
     })
     await $.tool.register({
+      name: 'office_project',
+      description:
+        'Projects that have a manager card, and opening one of those managers as a new session (same as 開專案 on the phone). action=list: each project with its manager cards (name, code, short description, who is already online). action=open: open one manager — give project and role (the card name) from the list, or its code. perm: default (asks before acting; the default when left out), plan, read-only or auto. model: fable, opus (default), sonnet or haiku. If that role is already online it is not opened again: message them instead. Only open a manager when the user asked for it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'open'] },
+          project: { type: 'string', description: 'open: project name from list' },
+          role: { type: 'string', description: 'open: manager card name from list' },
+          code: { type: 'string', description: 'open: card code from list (instead of project+role)' },
+          perm: { type: 'string', enum: [...PROJECT_PERMS], description: 'open: permission mode; default when left out' },
+          model: { type: 'string', enum: [...PROJECT_MODELS], description: 'open: model; opus when left out' },
+        },
+        required: ['action'],
+      },
+    })
+    await $.tool.register({
+      name: 'office_ask',
+      description:
+        'Post a question for the user on the pixel office (phone and desktop panel) as a card with buttons. Call it at the end of a turn when you need the user to decide something before you can go on: summary = two or three sentences on what you did and where you are stuck; question = one question; options = 1-3 short answers (max 20 characters each), your recommendation first. Then end your turn: the user taps a button (its label comes back as their next message) or types something else. Not for reporting that work is done, not for permission prompts (those have their own approve card). It does not replace asking in your reply: write the question there too.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string', description: 'Two or three sentences: what you did this turn and where you are stuck (max 300 characters)' },
+          question: { type: 'string', description: 'One question for the user (max 120 characters)' },
+          options: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3, description: '1-3 short answers, each a button label (max 20 characters); recommended one first' },
+        },
+        required: ['question', 'options'],
+      },
+    })
+    await $.tool.register({
       name: 'office_roster',
       description:
         'List online sessions: nameplate, title, collaboration table (Table column + Tablemates list), role, ListAgents name and ref (for SendMessage), current activity. Use to find a manager or owner, your tablemates (同桌), or confirm who someone is. Read-only.',
@@ -3030,6 +3162,39 @@ export const register: Register = on => {
     } catch (err) {
       return { result: `Sending to ${p.plate} did not finish in 30 s; it may still arrive. Check before sending again. (${String(err).slice(0, 120)})` }
     }
+  })
+
+  on('tool.call', { tool: 'mcp__pixel-office__office_project' }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>
+    if (input.action !== 'list' && input.action !== 'open') return { result: 'action must be list or open.' }
+    const r = await srvCall($, 'GET', '/projects.json', undefined, { link: false, timeoutMs: 8000 })
+    if (!r) return { result: PROJECT_NO_SERVER }
+    if (r.status !== 200 || r.json?.ok === false) return { result: `Could not read the projects: ${String(r.json?.text ?? r.json?.error ?? r.status).slice(0, 200)}` }
+    const cards = projectCardsFrom(r.json)
+    if (input.action === 'list') return { result: projectsText(cards) }
+    const pick = pickProjectCard(cards, input)
+    if ('error' in pick) return { result: `Not opened: ${pick.error}` }
+    if (pick.card.online) return { result: `Not opened: ${pick.card.name} is already online as ${pick.card.online}. Message them instead.` }
+    const body = projectOpenBody(pick.card, input)
+    if ('error' in body) return { result: `Not opened: ${body.error}` }
+    const o = await srvCall($, 'POST', '/summon', body.body, { link: false, timeoutMs: 30_000 })
+    if (!o) return { result: `${PROJECT_NO_SERVER} (If it timed out it may still open; check office_roster before trying again.)` }
+    const text = String(o.json?.text ?? o.json?.error ?? o.status).slice(0, 300)
+    return { result: o.json?.ok ? `Opened ${pick.card.name} (${pick.card.group}, mode ${body.body.perm}): ${text}` : `Not opened (${pick.card.group} / ${pick.card.name}): ${text}` }
+  })
+
+  on('tool.call', { tool: 'mcp__pixel-office__office_ask' }, async ($, e) => {
+    await refresh($).catch(() => undefined)
+    if (me.id === 'me' || me.oneshot) return { result: ASK_NOT_IN_OFFICE }
+    const now = await $.clock.now()
+    const plan = askPlan(e as unknown as Record<string, unknown>, now, `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`)
+    if ('error' in plan) return { result: `Not posted: ${plan.error}` }
+    try {
+      await $.fs.write(askFile(await sharedDir($), me.id), JSON.stringify(plan))
+    } catch (err) {
+      return { result: `Not posted (could not write the office file: ${String(err).slice(0, 120)}). Ask it in your reply instead.` }
+    }
+    return { result: ASK_DONE }
   })
 
   on('tool.call', { tool: ROSTER }, async $ => {
@@ -3250,7 +3415,7 @@ export const register: Register = on => {
 
   // 模型自己設定角色／名牌
   on('tool.call', { tool: TOOL }, async ($, e) => {
-    const input = e as unknown as { role?: string; name?: string; agent?: string; title?: string; auto?: unknown; team?: string }
+    const input = e as unknown as { role?: string; name?: string; agent?: string; ref?: string; title?: string; auto?: unknown; team?: string }
     const auto = input.auto === true || input.auto === 'true' ? true : input.auto === false || input.auto === 'false' ? false : undefined
     const text = await applyProfile($, { role: input.role, name: input.name, agent: input.agent, ref: input.ref, title: input.title, auto, team: input.team }, true)
 
@@ -3276,6 +3441,7 @@ export const register: Register = on => {
     try {
       me = { ...me, blocked: undefined } // 使用者在這個視窗輸入了（例如說放行），紅牌放下
       if (isUserPrompt(e.origin.kind)) {
+        void clearAsk($).catch(() => undefined) // 0.67.0：使用者在電腦上回了：問題卡收掉
         const now = await $.clock.now()
         const head = promptHead(e.text)
         if (head) me = { ...me, prompt: { text: head, at: now } }
@@ -3435,9 +3601,10 @@ export const register: Register = on => {
     const hhmm = (x: number) => { const d = new Date(x); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
     const chat = tp.chat
     // 0.65.3：回覆等你的人（在等、不是卡在允許的，等最久的在上；已回的收在最下面；卡在允許的只列提示，不放快捷鍵）
-    const waiting = t.members.filter(m => m.mode === 'waiting')
+    const waiting = t.members.filter(waitsForYou) // 0.67.0：有問題卡在問你的也算
     const isDone = (m: TableMember) => tp.replied.has(m.id) && tp.replied.get(m.id) === (m.since ?? 0)
-    const asks = waiting.filter(m => !m.approval && !isDone(m)).sort((a, b) => (a.since ?? 0) - (b.since ?? 0))
+    const t0 = (m: TableMember) => (m.asking && m.ask ? m.ask.at : m.since ?? 0)
+    const asks = waiting.filter(m => !m.approval && !isDone(m)).sort((a, b) => t0(a) - t0(b))
     const perms = waiting.filter(m => m.approval)
     const done = t.members.filter(m => !m.approval && isDone(m))
     const mins = (since?: number) => (since ? Math.max(0, Math.round((now - since) / 60e3)) : 0)
@@ -3454,15 +3621,25 @@ export const register: Register = on => {
         {asks.length || perms.length || done.length ? <Text key="tp-wh" bold>{`⏰ 回覆等你的人${asks.length + perms.length ? `（${asks.length + perms.length}）` : ''}`}</Text> : null}
         {(asks.length || perms.length || done.length) && off('reply') ? OLD : null}
         {off('reply') ? null : asks.map(m => {
-          const said = (m.reply ?? '').trim(), lines = said.split('\n'), more = lines.length > 3, open = tp.replyOpen.has(m.id)
+          const qa = m.asking && m.ask && !m.ask.answered ? m.ask : undefined // 0.67.0：問題卡：問題＋按鈕取代兩顆快捷鈕；摘要放在最後說的話前面
+          const said = ((qa?.summary ? `${qa.summary}\n` : '') + (m.reply ?? '')).trim(), lines = said.split('\n'), more = lines.length > 3, open = tp.replyOpen.has(m.id)
           return (
             <Box key={`tp-w-${m.id}`} flexDirection="column">
-              <Button key={`tp-wn-${m.id}`} plain label={`${m.plate}　等了 ${mins(m.since)} 分鐘`} onPress={() => { openCard = m.id; cardInputKey += 1; $.ui.invalidate('ui.render') }} />
+              <Button key={`tp-wn-${m.id}`} plain label={`${m.plate}　等了 ${mins(t0(m))} 分鐘`} onPress={() => { openCard = m.id; cardInputKey += 1; $.ui.invalidate('ui.render') }} />
+              {qa ? <Text key={`tp-wq-q-${m.id}`} bold wrap="wrap">{qa.question}</Text> : null}
+              {qa ? (
+                <Box key={`tp-wqa-${m.id}`} flexDirection="row">
+                  {askSent.has(qa.askId) ? <Text key={`tp-qa-sent-${m.id}`} dimColor>送出了，等他收</Text>
+                    : qa.options.map((o, i) => <Button key={`tp-qa-${m.id}-${i}`} label={i ? o : `▶ ${o}`} onPress={() => { askSent.add(qa.askId); void sendTableReply($, m.id, askReplyText(qa, o), { ask: qa.askId, label: o }) }} />)}
+                </Box>
+              ) : null}
               <Button key={`tp-ws-${m.id}`} plain label={!said ? '（沒有最後的話）' : open || !more ? said : `${lines.slice(0, 3).join('\n')} ▸ 展開`} onPress={() => { if (!more) return; open ? tp.replyOpen.delete(m.id) : tp.replyOpen.add(m.id); $.ui.invalidate('ui.render') }} />
               {Input ? <Input key={`tp-r-${m.id}-${tp.replyKey.get(m.id) ?? 0}`} placeholder={`輸入給 ${m.plate} 的回覆…`} submitLabel="送出" rows={1} onSubmit={(v: string) => void sendTableReply($, m.id, v)} /> : null}
-              <Box key={`tp-wq-${m.id}`} flexDirection="row">
-                {QUICK_REPLIES.map((q, i) => <Button key={`tp-rq-${m.id}-${i}`} label={q} onPress={() => void sendTableReply($, m.id, q)} />)}
-              </Box>
+              {qa ? null : (
+                <Box key={`tp-wq-${m.id}`} flexDirection="row">
+                  {QUICK_REPLIES.map((q, i) => <Button key={`tp-rq-${m.id}-${i}`} label={q} onPress={() => void sendTableReply($, m.id, q)} />)}
+                </Box>
+              )}
             </Box>
           )
         })}

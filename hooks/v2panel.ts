@@ -6,7 +6,7 @@
 import { SVG_MAX } from './scene'
 import { V2_ANCHOR, V2_HOLO_ALPHA, V2_WORK_LIGHTS, V2_INK_LEFT, V2_SHEET_H, V2_SHEET_PNG, V2_SHEET_W, V2_SPRITES, V2_TABLES } from './sheetV2'
 
-export type V2Person = { id: string; plate: string; mode: string; role?: string; kind?: string; species?: string; seat?: string; approval?: string }
+export type V2Person = { id: string; plate: string; mode: string; role?: string; kind?: string; species?: string; seat?: string; approval?: string; asking?: boolean } // asking：0.67.0 有問題卡還沒回（算等你）
 export type V2Table = { id: number; name: string; size: number; teamName?: string; label?: string; status?: string; waiting?: number; blocked?: number; noBoss?: boolean; handover?: boolean; grouped?: boolean; splitOf?: number; part?: number }
 
 const AISLE = 24, SIDE = 10, TOP = 70, BOTTOM = 52
@@ -443,8 +443,9 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
   }
   // 狀態圖示（等你回覆的舉手比較大，閃一下）
   for (const [k, p] of bySeat) {
-    const ic = ICON[p.mode], s = geo.get(k); if (!ic || !s) continue
-    const z = p.mode === 'waiting' ? 10 : 7.5
+    const w = p.mode === 'waiting' || !!p.asking // 0.67.0：有問題卡在問你也舉手
+    const ic = ICON[w ? 'waiting' : p.mode], s = geo.get(k); if (!ic || !s) continue
+    const z = w ? 10 : 7.5
     out.push(sprite(ic, s.cx + 5, s.far ? s.top : s.top - 4, z, z))
   }
   // 點人（0.64.0）：每個坐著的人一塊命中範圍（從頭頂到座位底，寬取高的六成），register.tsx 疊透明按鈕開狀態卡
@@ -493,7 +494,7 @@ function v2PanelSvgAt(people: V2Person[], tables: V2Table[], o: V2Opts, lite: nu
   out.push(PLATE_G)
   for (const [k, p] of bySeat) {
     const s = geo.get(k); if (!s) continue
-    const boss = p.role === 'manager', wait = p.mode === 'waiting', err = p.mode === 'blocked'
+    const boss = p.role === 'manager', wait = p.mode === 'waiting' || !!p.asking, err = p.mode === 'blocked'
     const bg = wait ? '#ff9a3c' : err ? '#b13e53' : boss ? '#e8bb3a' : '#fff6e6e6'
     const fg = wait || err ? '#ffffff' : '#3b2412'
     const ty = s.far ? s.top - 6.5 - lift(s, p) : s.gy + s.H + 0.5

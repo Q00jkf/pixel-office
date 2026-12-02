@@ -61,6 +61,17 @@ description: "Multi-session collaboration: calling or opening a role's session, 
 - `office_roster` 一次給每個人的名牌、職稱、主管／員工、ListAgents 名稱、正在做什麼——**先看它，不要逐張讀角色卡**。名單是即時畫面，權責以 `collab.md` 為準。
 - **不替其他 session 打字**：傳話一律走 `SendMessage`／`office_send`（收件夾），不對別人的視窗 `tmux send-keys`、不 attach 進去打字。唯讀看畫面（`capture-pane`）可以，對話內容不帶進紀錄。**唯一的例外：辦公室叫醒 tmux 裡閒著的 agy，只打固定一句**——伺服器看到收件夾有新訊息，而且那位是辦公室招進 tmux 的 agy、真的閒著（狀態閒著超過 3 秒、畫面最下面是 `? for shortcuts`、輸入框空、沒在轉圈、不在確認畫面或捲動模式、10 秒內沒人在那個視窗按鍵、60 秒內沒叫過），才在它的輸入框打程式寫死的「（辦公室）收件夾有新訊息，請照收件夾的內容處理」＋Enter；傳話內容照舊由 agy 的 hook 從收件夾塞進對話。這是伺服器自己做的，session 不要自己仿照去打字。
 
+## 一輪做完要使用者決定：`office_ask`（0.67.0）
+
+使用者多半在手機上看「等你回覆」。你這一輪做到一個**只有他能決定**的地方（要不要刪、選哪個做法、要不要花錢、要不要繼續）時，結尾除了在回覆裡問，也呼叫一次 `office_ask`，手機和面板就會顯示成一張卡：灰字摘要、一個問題、按鈕。
+
+- `summary`：兩三句，這一輪做了什麼、現在卡在哪（300 字內）。
+- `question`：一句問句（120 字內）。
+- `options`：1～3 個短答案，每個 20 字內，**建議的放第一個**。按鈕上的字就是使用者回你的話，所以寫成動作（「改回並重跑」「先不要動」），不要寫「A」「選項一」。
+- 呼叫完就結束這一輪。使用者按了按鈕，你會收到「回覆你的問題「…」：<按鈕上的字>」；他也可能自己打別的字。
+- **不用呼叫**：只是回報做完了、沒有要他決定的事；權限詢問（那個有允許卡）；問同事（用 `SendMessage`／`office_send`）。
+- 一次只問一件事。他回了之前不要再丟一張新的蓋掉。Codex、agy 的工具表裡也有同名工具，用法一樣。
+
 ## 本機呼叫辦公室伺服器（手機版，0.63.56 起要金鑰）
 
 在電腦上用 curl 打辦公室伺服器（`http://127.0.0.1:8767`，第二間辦公室看它的 `remote*.json` 的 port）時，要帶本機金鑰：
@@ -94,4 +105,9 @@ po http://127.0.0.1:8767/command '{"id":"<session id>","text":"<要說的話>"}'
   - 帶金鑰只能選 `default`、`plan`、`read-only`、`auto`；`acceptEdits`、`bypassPermissions` 回 403（要使用者在手機上招）。
   - **agy 不吃 `perm` 這一欄**：agy 自不自動看 Gemini 的全機設定（`~/.gemini/config/config.json` 的 `permissionPreset`），招聘時指定不了。
   - 用金鑰招、招聘時和現在都是 auto 的人，狀態卡多一行「電腦招的・自動模式」（名牌不加記號；agy 不顯示）。存取紀錄的 `/hire` 那筆記 `agent`、`perm`、`name`，不記交代內容。
+- 開專案的主管（`GET /projects.json`、`POST /summon`，0.67.4 寫進來；Claude 直接用 `office_project` 工具，這段給 Codex、agy 或腳本）：
+  - 先列：`po http://127.0.0.1:8767/projects.json`，回 `cards`：每張有 `code`（代號）、`name`（卡名）、`desc`、`group`（專案名）、`managers`（那個專案在線的主管），角色已經在線的多一個 `online`（是誰）。沒有卡的路徑。
+  - 再開：`po -X POST -H 'content-type: application/json' -d '{"kind":"project","code":"<代號>"}' http://127.0.0.1:8767/summon`。
+  - 模式門檻跟 `/hire` 一樣：**沒帶 `perm` 就是手動**（`default`）；帶金鑰只收 `default`、`plan`、`read-only`、`auto`，其他回 403。可帶 `"model":"sonnet"` 等（沒帶是 opus）。
+  - 已經在線回 `online: true`、「已經在線：改傳話給他」，不重開。開成功會記招聘紀錄（跟 `/hire` 一樣，用金鑰開成 auto 的狀態卡會寫「電腦招的・自動模式」）。存取紀錄的 `/summon` 那筆記 `kind`、`code`、`perm`、`agent`，不記卡內容、路徑。
 - 測試埠（8781／8782）用 `PO_DEV=1 PO_PORT=8782 bun remote/server.ts` 開，可以不帶金鑰；其他埠設了 `PO_DEV` 也不理。

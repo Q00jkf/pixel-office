@@ -1097,3 +1097,94 @@ test('pc-model-effort: only one thing waits for 確定 — a model confirm clear
   expect(await texts(ui)).not.toContain('確認：把 甲 的模型')
   await tp.unmount(); await ui.unmount()
 })
+
+// ---------- 0.67.0 問題卡（office_ask） ----------
+test('0.67.0 question card on the desktop status card: 他在問你, summary, question and one button per option (recommended first with ▶); a press sends the label with the question and the ask id, then hides the buttons; the last reply is folded behind ▾', async ($, on) => {
+  const s = fakeServer(on)
+  Object.assign(s.state.people[0], { mode: 'idle', modeText: '在問你', asking: true, ask: { askId: 'k1', summary: '跑到第 3 份找不到模型。', question: '要改回 SSD 再重跑嗎？', options: ['改回並重跑', '先不要動'], at: 2_990_000 } })
+  const ui = await mountReady($, s)
+  await ui.press({ key: 'person-s-1' })
+  const t = await texts(ui)
+  expect(t).toContain('他在問你\n跑到第 3 份找不到模型。\n要改回 SSD 再重跑嗎？')
+  expect(t).not.toContain('最後說的話') // 收起來
+  const l = await labels(ui)
+  expect(l).toContain('▶ 改回並重跑')
+  expect(l).toContain('先不要動')
+  expect(l).toContain('▾ 他最後說的話')
+  await ui.press({ key: 'pcard-qa-0' })
+  await s.clock.advance(10)
+  expect(lastPost(s, '/command')).toEqual({ id: 's-1', text: '回覆你的問題「要改回 SSD 再重跑嗎？」：改回並重跑', ask: 'k1', label: '改回並重跑' })
+  expect(await ui.find({ key: 'pcard-qa-1' } as any)).toBeFalsy() // 送過了：同一張卡不再給按
+  await ui.press({ key: 'pcard-replyt' })
+  expect(await texts(ui)).toContain('最後說的話')
+  await ui.unmount()
+})
+
+test('0.67.0 an answered card shows 你回了 and no buttons; no card keeps the old status card (最後說的話, no 他在問你)', async ($, on) => {
+  const s = fakeServer(on)
+  Object.assign(s.state.people[0], { mode: 'idle', ask: { askId: 'k1', summary: '', question: '要改回嗎？', options: ['改回並重跑', '先不要動'], at: 2_990_000, answered: { text: '先不要動', at: 2_995_000 } } })
+  let ui = await mountReady($, s)
+  await ui.press({ key: 'person-s-1' })
+  expect(await texts(ui)).toContain('他問過你・你回了「先不要動」')
+  expect(await ui.find({ key: 'pcard-qa-0' } as any)).toBeFalsy()
+  expect(await texts(ui)).toContain('選項：改回並重跑／先不要動')
+  delete s.state.people[0].ask
+  await s.clock.advance(2500); await ui.unmount(); ui = await $.ui.mount(DESK)
+  const t = await texts(ui)
+  expect(t).not.toContain('他在問你')
+  expect(t).toContain('最後說的話')
+  await ui.unmount()
+})
+
+test('0.67.0 table pane: someone idle with an unanswered card is listed under 回覆等你的人 with the question and its buttons instead of the two quick buttons; the summary leads the last words; a press sends /table-reply (recorded in the table chat) with the ask id', async ($, on) => {
+  const s = tableServer(on)
+  const a = s.state.people.find((p: any) => p.id === 't-a'), b = s.state.people.find((p: any) => p.id === 't-b')
+  Object.assign(a, { mode: 'idle', asking: true, since: 3_000_000 - 60e3, reply: { text: '我停在這裡' }, ask: { askId: 'q7', summary: '模型找不到', question: '要改回 SSD 嗎？', options: ['改回', '不要'], at: 3_000_000 - 4 * 60e3 } })
+  Object.assign(b, { mode: 'waiting', since: 3_000_000 - 2 * 60e3, reply: { text: '要繼續嗎' } })
+  const ui = await openTable($, s)
+  const tp = await $.ui.mount(TABLE)
+  expect(await texts(tp)).toContain('⏰ 回覆等你的人（2）')
+  expect(await texts(tp)).toContain('要改回 SSD 嗎？')
+  const L = await labels(tp)
+  expect(L.findIndex((l: string) => l.startsWith('甲甲　等了 4 分鐘'))).toBeLessThan(L.findIndex((l: string) => l.startsWith('乙乙　等了'))) // 照問的時間排
+  expect(L).toContain('▶ 改回')
+  expect(L).toContain('模型找不到\n我停在這裡')
+  expect(await tp.find({ key: 'tp-rq-t-a-0' } as any)).toBeFalsy() // 有問題卡：不放「繼續」「照你建議的」
+  expect(await tp.find({ key: 'tp-rq-t-b-0' } as any)).toBeTruthy()
+  await tp.press({ key: 'tp-qa-t-a-1' })
+  await s.clock.advance(10)
+  expect(lastPost(s, '/table-reply')).toMatchObject({ ids: ['t-a'], text: '回覆你的問題「要改回 SSD 嗎？」：不要', ask: 'q7', label: '不要' }) // 協作桌裡回：走整桌回覆（記進這桌聊天室），帶 ask 記「你回了」
+  await tp.unmount(); await ui.unmount()
+})
+
+// ---------- 0.67.4 office_project：本地 AI 開專案主管（走 /projects.json、/summon，帶本機金鑰） ----------
+const PROJ = { ok: true, cards: [{ code: 'a1b2c3', name: '主管', desc: '帶團隊做報價', group: '報價系統' }, { code: 'd4e5f6', name: '主管', desc: '', group: '知識庫', online: '甲' }] }
+test('0.67.4 office_project: list reads /projects.json with the key; open posts only kind/code/perm (manual by default) to /summon and reports the server text; online roles and bad modes send nothing', async ($, on) => {
+  const s = fakeServer(on, { posts: { '/projects.json': () => PROJ, '/summon': (b: any) => ({ ok: true, text: `📇 開了 ${b.code}` }) } })
+  const call = async (x: Record<string, unknown>) => ((await $.tool.call({ tool: 'mcp__pixel-office__office_project', ...x } as any)) as any).result as string
+  await mountReady($, s)
+  const list = await call({ action: 'list' })
+  expect(list).toContain('## 報價系統\n- 主管 (code a1b2c3): 帶團隊做報價')
+  expect(list).toContain('- 主管 (code d4e5f6) — already online as 甲; message them instead of opening')
+  expect([...s.calls].reverse().find((c: any) => c.url.endsWith('/projects.json'))!.key).toBe(KEY)
+  expect(await call({ action: 'open', project: '報價系統', role: '主管' })).toContain('Opened 主管 (報價系統, mode default): 📇 開了 a1b2c3')
+  expect(lastPost(s, '/summon')).toEqual({ kind: 'project', code: 'a1b2c3', perm: 'default' })
+  const n = s.calls.filter((c: any) => c.url.endsWith('/summon')).length
+  expect(await call({ action: 'open', project: '知識庫', role: '主管' })).toContain('already online as 甲')
+  expect(await call({ action: 'open', code: 'a1b2c3', perm: 'bypassPermissions' })).toContain('not allowed here')
+  expect(await call({ action: 'open', role: '主管' })).toContain('More than one card matches')
+  expect(s.calls.filter((c: any) => c.url.endsWith('/summon')).length).toBe(n) // 上面三次都沒送
+  expect(await call({ action: 'open', code: 'a1b2c3', perm: 'auto', model: 'sonnet' })).toContain('mode auto')
+  expect(lastPost(s, '/summon')).toEqual({ kind: 'project', code: 'a1b2c3', perm: 'auto', model: 'sonnet' })
+})
+
+test('0.67.4 office_project: a refusal from /summon is passed on as Not opened', async ($, on) => {
+  const s = fakeServer(on, { posts: { '/projects.json': () => PROJ, '/summon': () => ({ ok: false, text: '資料夾不存在：/x' }) } })
+  await mountReady($, s)
+  expect(((await $.tool.call({ tool: 'mcp__pixel-office__office_project', action: 'open', code: 'a1b2c3' } as any)) as any).result).toBe('Not opened (報價系統 / 主管): 資料夾不存在：/x')
+})
+
+test('0.67.4 office_project: with the server down it says nothing was opened', async ($, on) => {
+  fakeServer(on, { down: true })
+  expect(((await $.tool.call({ tool: 'mcp__pixel-office__office_project', action: 'list' } as any)) as any).result).toContain('did not answer')
+})
